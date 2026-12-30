@@ -1,0 +1,1346 @@
+--[[
+    ========================================================================
+    VORTEX HUB V4 – EXTREME ULTIMATE EDITION
+    Target: Roblox (Luau) - 99 Nights in the Forest (Modular Client Hub)
+    File: VORTEX_HUB_V4_EXTREME.txt
+    ========================================================================
+]]
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+local Stats = game:GetService("Stats")
+local Workspace = game:GetService("Workspace")
+
+local LocalPlayer = Players.LocalPlayer
+local Camera = Workspace.CurrentCamera
+
+local Vortex = {}
+Vortex.Version = "V4 – EXTREME ULTIMATE EDITION"
+Vortex.StartTime = os.clock()
+Vortex.Minimized = false
+Vortex.ActiveCategory = "HOME"
+Vortex.SearchQuery = ""
+Vortex.Favorites = {}
+Vortex.FeatureStates = {}
+Vortex.Connections = {}
+Vortex.SavedPositions = {}
+Vortex.TeleportHistory = {}
+Vortex.LastPosition = nil
+
+Vortex.Theme = {
+	BgPrimary = Color3.fromRGB(10, 10, 14),
+	BgSecondary = Color3.fromRGB(16, 15, 24),
+	BgCard = Color3.fromRGB(22, 20, 34),
+	NeonPurple = Color3.fromRGB(168, 85, 247),
+	NeonPurpleBright = Color3.fromRGB(196, 128, 255),
+	NeonPurpleDark = Color3.fromRGB(88, 28, 135),
+	Accent = Color3.fromRGB(168, 85, 247),
+	TextPrimary = Color3.fromRGB(245, 243, 255),
+	TextMuted = Color3.fromRGB(165, 158, 190),
+	Success = Color3.fromRGB(74, 222, 128),
+	Warning = Color3.fromRGB(250, 204, 21),
+	Danger = Color3.fromRGB(248, 113, 113),
+}
+
+Vortex.Settings = {
+	ThemeName = "Neon Void",
+	AccentPreset = "Neon Purple",
+	UIScale = 1.0,
+	UITransparency = 0.08,
+	ToggleKey = Enum.KeyCode.RightShift,
+	MobileMode = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled,
+	WalkSpeed = 16,
+	JumpPower = 50,
+	FlySpeed = 50,
+	FOV = 70,
+}
+
+Vortex.SessionConfigBackup = nil
+local CONFIG_FILE_NAME = "VortexHubV4_Config.json"
+
+local function safeCall(fn, ...)
+	local ok, res = pcall(fn, ...)
+	if not ok then
+		warn("[VORTEX HUB V4] Error:", res)
+	end
+	return ok, res
+end
+
+local function getCharacter()
+	return LocalPlayer and LocalPlayer.Character
+end
+
+local function getHumanoid()
+	local char = getCharacter()
+	return char and char:FindFirstChildOfClass("Humanoid")
+end
+
+local function getRootPart()
+	local char = getCharacter()
+	return char and char:FindFirstChild("HumanoidRootPart")
+end
+
+local function probeGameIntegration(kind)
+	if kind == "DayNight" then
+		local dayAttr = Workspace:GetAttribute("Day") or Workspace:GetAttribute("DayCount")
+		if dayAttr ~= nil then
+			return true, tostring(dayAttr)
+		end
+		return false, "Menunggu integrasi objek Day/Night game"
+	end
+	return false, "Membutuhkan integrasi objek/mekanisme game (99 Nights in the Forest)"
+end
+
+local NotifyHolder = nil
+
+local function notify(title, message, kind)
+	kind = kind or "info"
+	local colorMap = {
+		info = Vortex.Theme.Accent,
+		success = Vortex.Theme.Success,
+		warning = Vortex.Theme.Warning,
+		error = Vortex.Theme.Danger,
+	}
+	local accentColor = colorMap[kind] or Vortex.Theme.Accent
+
+	if not NotifyHolder or not NotifyHolder.Parent then
+		print(string.format("[VORTEX %s] %s: %s", string.upper(kind), tostring(title), tostring(message)))
+		return
+	end
+
+	safeCall(function()
+		local card = Instance.new("Frame")
+		card.Name = "VortexNotification"
+		card.Size = UDim2.new(1, 0, 0, 64)
+		card.Position = UDim2.new(1, 260, 0, 0)
+		card.BackgroundColor3 = Vortex.Theme.BgCard
+		card.BackgroundTransparency = 0.05
+		card.BorderSizePixel = 0
+		card.Parent = NotifyHolder
+
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 8)
+		corner.Parent = card
+
+		local stroke = Instance.new("UIStroke")
+		stroke.Color = accentColor
+		stroke.Thickness = 1.5
+		stroke.Parent = card
+
+		local tLabel = Instance.new("TextLabel")
+		tLabel.Size = UDim2.new(1, -20, 0, 20)
+		tLabel.Position = UDim2.new(0, 12, 0, 6)
+		tLabel.BackgroundTransparency = 1
+		tLabel.Font = Enum.Font.GothamBold
+		tLabel.TextSize = 13
+		tLabel.TextXAlignment = Enum.TextXAlignment.Left
+		tLabel.TextColor3 = Vortex.Theme.TextPrimary
+		tLabel.Text = tostring(title)
+		tLabel.Parent = card
+
+		local mLabel = Instance.new("TextLabel")
+		mLabel.Size = UDim2.new(1, -20, 0, 30)
+		mLabel.Position = UDim2.new(0, 12, 0, 26)
+		mLabel.BackgroundTransparency = 1
+		mLabel.Font = Enum.Font.Gotham
+		mLabel.TextSize = 11
+		mLabel.TextWrapped = true
+		mLabel.TextXAlignment = Enum.TextXAlignment.Left
+		mLabel.TextYAlignment = Enum.TextYAlignment.Top
+		mLabel.TextColor3 = Vortex.Theme.TextMuted
+		mLabel.Text = tostring(message)
+		mLabel.Parent = card
+
+		TweenService:Create(card, TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+			Position = UDim2.new(0, 0, 0, 0),
+		}):Play()
+
+		task.delay(3.4, function()
+			if card and card.Parent then
+				local outTween = TweenService:Create(card, TweenInfo.new(0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+					Position = UDim2.new(1, 280, 0, 0),
+				})
+				outTween:Play()
+				outTween.Completed:Wait()
+				if card and card.Parent then
+					card:Destroy()
+				end
+			end
+		end)
+	end)
+end
+
+local function serializeConfig()
+	return {
+		Settings = {
+			ThemeName = Vortex.Settings.ThemeName,
+			AccentPreset = Vortex.Settings.AccentPreset,
+			UIScale = Vortex.Settings.UIScale,
+			UITransparency = Vortex.Settings.UITransparency,
+			ToggleKeyName = Vortex.Settings.ToggleKey.Name,
+			MobileMode = Vortex.Settings.MobileMode,
+			WalkSpeed = Vortex.Settings.WalkSpeed,
+			JumpPower = Vortex.Settings.JumpPower,
+			FlySpeed = Vortex.Settings.FlySpeed,
+			FOV = Vortex.Settings.FOV,
+		},
+		Favorites = Vortex.Favorites,
+	}
+end
+
+local function applySerializedConfig(data)
+	if type(data) ~= "table" then return false end
+	if type(data.Settings) == "table" then
+		for k, v in pairs(data.Settings) do
+			if k == "ToggleKeyName" and type(v) == "string" and Enum.KeyCode[v] then
+				Vortex.Settings.ToggleKey = Enum.KeyCode[v]
+			elseif Vortex.Settings[k] ~= nil then
+				Vortex.Settings[k] = v
+			end
+		end
+	end
+	if type(data.Favorites) == "table" then
+		Vortex.Favorites = data.Favorites
+	end
+	return true
+end
+
+local function saveConfiguration()
+	local payload = serializeConfig()
+	Vortex.SessionConfigBackup = payload
+	if typeof(writefile) == "function" then
+		local ok = safeCall(function()
+			local encoded = game:GetService("HttpService"):JSONEncode(payload)
+			writefile(CONFIG_FILE_NAME, encoded)
+		end)
+		if ok then
+			notify("Save Configuration", "Konfigurasi disimpan ke file & sesi aktif.", "success")
+			return
+		end
+	end
+	notify("Save Configuration", "Konfigurasi disimpan pada sesi aktif.", "success")
+end
+
+local function loadConfiguration()
+	if typeof(isfile) == "function" and typeof(readfile) == "function" then
+		local ok, raw = safeCall(function()
+			if isfile(CONFIG_FILE_NAME) then
+				return readfile(CONFIG_FILE_NAME)
+			end
+			return nil
+		end)
+		if ok and raw then
+			local decOk, decoded = safeCall(function()
+				return game:GetService("HttpService"):JSONDecode(raw)
+			end)
+			if decOk and applySerializedConfig(decoded) then
+				notify("Load Configuration", "Konfigurasi berhasil dimuat dari file.", "success")
+				return
+			end
+		end
+	end
+	if Vortex.SessionConfigBackup and applySerializedConfig(Vortex.SessionConfigBackup) then
+		notify("Load Configuration", "Konfigurasi berhasil dimuat dari sesi aktif.", "success")
+	else
+		notify("Load Configuration", "Belum ada konfigurasi tersimpan untuk dimuat.", "warning")
+	end
+end
+
+local function resetSettings()
+	Vortex.Settings.ThemeName = "Neon Void"
+	Vortex.Settings.AccentPreset = "Neon Purple"
+	Vortex.Settings.UIScale = 1.0
+	Vortex.Settings.UITransparency = 0.08
+	Vortex.Settings.ToggleKey = Enum.KeyCode.RightShift
+	Vortex.Settings.MobileMode = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+	Vortex.Settings.WalkSpeed = 16
+	Vortex.Settings.JumpPower = 50
+	Vortex.Settings.FlySpeed = 50
+	Vortex.Settings.FOV = 70
+	Vortex.Theme.Accent = Vortex.Theme.NeonPurple
+	if Camera then Camera.FieldOfView = 70 end
+	local hum = getHumanoid()
+	if hum then
+		hum.WalkSpeed = 16
+		hum.JumpPower = 50
+	end
+	notify("Reset Settings", "Semua pengaturan dikembalikan ke bawaan.", "info")
+end
+
+local State = {
+	Fly = false,
+	NoClip = false,
+	InfiniteJump = false,
+	FullBright = false,
+	NightVision = false,
+	RemoveFog = false,
+	HideNameTags = false,
+	DisableParticles = false,
+	DaylightVisual = false,
+	ColorCustom = false,
+}
+
+local LightingBackup = {
+	Brightness = Lighting.Brightness,
+	ClockTime = Lighting.ClockTime,
+	FogEnd = Lighting.FogEnd,
+	FogStart = Lighting.FogStart,
+	GlobalShadows = Lighting.GlobalShadows,
+}
+
+local function setFeatureState(id, active, statusText)
+	Vortex.FeatureStates[id] = {
+		Active = active,
+		Status = statusText or (active and "AKTIF" or "NONAKTIF"),
+	}
+end
+
+local function getFeatureStatusLabel(id, integrated)
+	local st = Vortex.FeatureStates[id]
+	if st and st.Active then
+		return "● AKTIF"
+	end
+	if integrated == false then
+		return "◐ PERLU INTEGRASI"
+	end
+	return "○ SIAP"
+end
+
+local function applyMovementStats()
+	local hum = getHumanoid()
+	if hum then
+		hum.WalkSpeed = Vortex.Settings.WalkSpeed
+		hum.UseJumpPower = true
+		hum.JumpPower = Vortex.Settings.JumpPower
+	end
+end
+
+local function toggleFly(enabled)
+	State.Fly = enabled
+	setFeatureState("Fly", enabled)
+	local root = getRootPart()
+	local hum = getHumanoid()
+
+	if enabled then
+		if not root or not hum then
+			State.Fly = false
+			setFeatureState("Fly", false)
+			notify("Fly", "Karakter belum siap.", "warning")
+			return
+		end
+		local bv = root:FindFirstChild("VortexFlyVelocity") or Instance.new("BodyVelocity")
+		bv.Name = "VortexFlyVelocity"
+		bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+		bv.Velocity = Vector3.zero
+		bv.Parent = root
+
+		local bg = root:FindFirstChild("VortexFlyGyro") or Instance.new("BodyGyro")
+		bg.Name = "VortexFlyGyro"
+		bg.MaxTorque = Vector3.new(1e5, 1e5, 1e5)
+		bg.P = 1e4
+		bg.CFrame = root.CFrame
+		bg.Parent = root
+
+		if Vortex.Connections.FlyLoop then Vortex.Connections.FlyLoop:Disconnect() end
+		Vortex.Connections.FlyLoop = RunService.RenderStepped:Connect(function()
+			if not State.Fly then return end
+			local r = getRootPart()
+			local h = getHumanoid()
+			if not r or not h then return end
+			local v = r:FindFirstChild("VortexFlyVelocity")
+			local g = r:FindFirstChild("VortexFlyGyro")
+			if not v or not g then return end
+
+			local moveDir = Vector3.zero
+			if UserInputService:IsKeyDown(Enum.KeyCode.W) then moveDir += Camera.CFrame.LookVector end
+			if UserInputService:IsKeyDown(Enum.KeyCode.S) then moveDir -= Camera.CFrame.LookVector end
+			if UserInputService:IsKeyDown(Enum.KeyCode.A) then moveDir -= Camera.CFrame.RightVector end
+			if UserInputService:IsKeyDown(Enum.KeyCode.D) then moveDir += Camera.CFrame.RightVector end
+			if UserInputService:IsKeyDown(Enum.KeyCode.Space) then moveDir += Vector3.yAxis end
+			if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then moveDir -= Vector3.yAxis end
+
+			if moveDir.Magnitude == 0 and h.MoveDirection.Magnitude > 0 then
+				moveDir = h.MoveDirection
+			end
+
+			v.Velocity = moveDir.Magnitude > 0 and (moveDir.Unit * Vortex.Settings.FlySpeed) or Vector3.zero
+			g.CFrame = CFrame.lookAt(r.Position, r.Position + Camera.CFrame.LookVector)
+		end)
+		notify("Fly", "Mode terbang aktif.", "success")
+	else
+		if Vortex.Connections.FlyLoop then
+			Vortex.Connections.FlyLoop:Disconnect()
+			Vortex.Connections.FlyLoop = nil
+		end
+		local rootNow = getRootPart()
+		if rootNow then
+			local bv = rootNow:FindFirstChild("VortexFlyVelocity")
+			local bg = rootNow:FindFirstChild("VortexFlyGyro")
+			if bv then bv:Destroy() end
+			if bg then bg:Destroy() end
+		end
+		notify("Fly", "Mode terbang dinonaktifkan.", "info")
+	end
+end
+
+local function toggleNoClip(enabled)
+	State.NoClip = enabled
+	setFeatureState("No Clip", enabled)
+	if enabled then
+		if Vortex.Connections.NoClip then Vortex.Connections.NoClip:Disconnect() end
+		Vortex.Connections.NoClip = RunService.Stepped:Connect(function()
+			if not State.NoClip then return end
+			local char = getCharacter()
+			if not char then return end
+			for _, part in ipairs(char:GetDescendants()) do
+				if part:IsA("BasePart") and part.CanCollide then
+					part.CanCollide = false
+				end
+			end
+		end)
+		notify("No Clip", "No Clip aktif.", "success")
+	else
+		if Vortex.Connections.NoClip then
+			Vortex.Connections.NoClip:Disconnect()
+			Vortex.Connections.NoClip = nil
+		end
+		notify("No Clip", "No Clip dinonaktifkan.", "info")
+	end
+end
+
+local function toggleInfiniteJump(enabled)
+	State.InfiniteJump = enabled
+	setFeatureState("Infinite Jump", enabled)
+	if enabled then
+		if not Vortex.Connections.InfJump then
+			Vortex.Connections.InfJump = UserInputService.JumpRequest:Connect(function()
+				if State.InfiniteJump then
+					local hum = getHumanoid()
+					if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+				end
+			end)
+		end
+		notify("Infinite Jump", "Infinite Jump aktif.", "success")
+	else
+		if Vortex.Connections.InfJump then
+			Vortex.Connections.InfJump:Disconnect()
+			Vortex.Connections.InfJump = nil
+		end
+		notify("Infinite Jump", "Infinite Jump dinonaktifkan.", "info")
+	end
+end
+
+local function saveCurrentPosition(slotName)
+	local root = getRootPart()
+	if not root then
+		notify("Save Position", "HumanoidRootPart tidak ditemukan.", "warning")
+		return
+	end
+	Vortex.SavedPositions[slotName or "Slot 1"] = root.CFrame
+	Vortex.LastPosition = root.CFrame
+	notify("Save Position", string.format("Posisi tersimpan (%s).", slotName or "Slot 1"), "success")
+end
+
+local function teleportToCFrame(targetCFrame, label)
+	local root = getRootPart()
+	if not root or not targetCFrame then
+		notify("Teleport", "Lokasi atau karakter tidak tersedia.", "warning")
+		return
+	end
+	Vortex.LastPosition = root.CFrame
+	table.insert(Vortex.TeleportHistory, 1, {
+		Label = label or "Lokasi",
+		Time = os.date("%H:%M:%S"),
+		CFrame = targetCFrame,
+	})
+	if #Vortex.TeleportHistory > 15 then table.remove(Vortex.TeleportHistory) end
+	root.CFrame = targetCFrame + Vector3.new(0, 3, 0)
+	notify("Teleport", "Berpindah ke: " .. tostring(label or "Target"), "success")
+end
+
+local function applyVisualEffects()
+	if State.FullBright then
+		Lighting.Brightness = 2.5
+		Lighting.GlobalShadows = false
+	else
+		Lighting.Brightness = LightingBackup.Brightness
+		Lighting.GlobalShadows = LightingBackup.GlobalShadows
+	end
+
+	if State.RemoveFog then
+		Lighting.FogEnd = 1e6
+		Lighting.FogStart = 1e5
+	else
+		Lighting.FogEnd = LightingBackup.FogEnd
+		Lighting.FogStart = LightingBackup.FogStart
+	end
+
+	if State.DaylightVisual then
+		Lighting.ClockTime = 14
+	elseif not State.NightVision then
+		Lighting.ClockTime = LightingBackup.ClockTime
+	end
+
+	local nvEffect = Lighting:FindFirstChild("VortexNightVision")
+	if State.NightVision then
+		if not nvEffect then
+			nvEffect = Instance.new("ColorCorrectionEffect")
+			nvEffect.Name = "VortexNightVision"
+			nvEffect.Parent = Lighting
+		end
+		nvEffect.TintColor = Color3.fromRGB(145, 255, 175)
+		nvEffect.Contrast = 0.25
+		nvEffect.Brightness = 0.15
+		Lighting.ClockTime = 12
+	elseif nvEffect then
+		nvEffect:Destroy()
+	end
+
+	local ccEffect = Lighting:FindFirstChild("VortexCustomColor")
+	if State.ColorCustom then
+		if not ccEffect then
+			ccEffect = Instance.new("ColorCorrectionEffect")
+			ccEffect.Name = "VortexCustomColor"
+			ccEffect.Parent = Lighting
+		end
+		ccEffect.TintColor = Color3.fromRGB(225, 195, 255)
+		ccEffect.Saturation = 0.25
+	elseif ccEffect then
+		ccEffect:Destroy()
+	end
+
+	if State.HideNameTags then
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr.Character and plr.Character:FindFirstChild("Head") then
+				for _, child in ipairs(plr.Character.Head:GetChildren()) do
+					if child:IsA("BillboardGui") then child.Enabled = false end
+				end
+			end
+		end
+	end
+
+	if State.DisableParticles then
+		for _, desc in ipairs(Workspace:GetDescendants()) do
+			if desc:IsA("ParticleEmitter") or desc:IsA("Trail") or desc:IsA("Beam") then
+				desc.Enabled = false
+			end
+		end
+	end
+end
+
+LocalPlayer.CharacterAdded:Connect(function()
+	task.wait(0.35)
+	if State.Fly then
+		toggleFly(false)
+		task.wait(0.1)
+		toggleFly(true)
+	end
+	if State.NoClip then toggleNoClip(true) end
+	applyMovementStats()
+	applyVisualEffects()
+end)
+
+local Categories = {
+	{
+		Name = "HOME",
+		Icon = "⌂",
+		Features = {
+			{ Id = "Player Dashboard", Type = "info", Integrated = true, Desc = "Ringkasan status pemain & sesi aktif.", Action = function()
+				local hum = getHumanoid()
+				local hp = hum and math.floor(hum.Health) or 0
+				local maxHp = hum and math.floor(hum.MaxHealth) or 0
+				notify("Player Dashboard", string.format("%s | HP: %d/%d", LocalPlayer.Name, hp, maxHp), "info")
+			end },
+			{ Id = "Day Counter", Type = "info", Integrated = false, Desc = "Menunggu integrasi objek Day/Night game.", Action = function()
+				local ok, info = probeGameIntegration("DayNight")
+				notify("Day Counter", info, ok and "info" or "warning")
+			end },
+			{ Id = "Night Counter", Type = "info", Integrated = false, Desc = "Membutuhkan integrasi siklus malam game." },
+			{ Id = "Server Information", Type = "info", Integrated = true, Desc = "Informasi PlaceId dan JobId server.", Action = function()
+				notify("Server Information", string.format("Place: %d | Job: %s", game.PlaceId, string.sub(tostring(game.JobId), 1, 8)), "info")
+			end },
+			{ Id = "Player Count", Type = "info", Integrated = true, Desc = "Jumlah pemain aktif di server.", Action = function()
+				notify("Player Count", string.format("Pemain aktif: %d/%d", #Players:GetPlayers(), Players.MaxPlayers), "info")
+			end },
+			{ Id = "FPS Monitor", Type = "info", Integrated = true, Desc = "Memantau FPS klien real-time.", Action = function()
+				local fps = math.floor(1 / math.max(RunService.RenderStepped:Wait(), 0.001))
+				notify("FPS Monitor", "Estimasi FPS: " .. tostring(fps), "info")
+			end },
+			{ Id = "Ping Monitor", Type = "info", Integrated = true, Desc = "Memantau ping jaringan klien (ms).", Action = function()
+				local pingVal = 0
+				pcall(function() pingVal = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue()) end)
+				notify("Ping Monitor", "Ping server: " .. tostring(pingVal) .. " ms", "info")
+			end },
+			{ Id = "Session Timer", Type = "info", Integrated = true, Desc = "Durasi sesi hub sejak dijalankan.", Action = function()
+				local elapsed = math.floor(os.clock() - Vortex.StartTime)
+				notify("Session Timer", string.format("Durasi sesi: %02d:%02d", math.floor(elapsed / 60), elapsed % 60), "info")
+			end },
+			{ Id = "Quick Actions", Type = "button", Integrated = true, Desc = "Simpan posisi cepat (QuickSave).", Action = function()
+				saveCurrentPosition("QuickSave")
+			end },
+		},
+	},
+	{
+		Name = "FARMING",
+		Icon = "⚙",
+		Features = {
+			{ Id = "Auto Farm Wood", Type = "toggle", Integrated = false, Desc = "Membutuhkan integrasi objek kayu/pohon game." },
+			{ Id = "Auto Farm Food", Type = "toggle", Integrated = false, Desc = "Membutuhkan integrasi objek makanan game." },
+			{ Id = "Auto Farm Stone", Type = "toggle", Integrated = false, Desc = "Membutuhkan integrasi objek batu game." },
+			{ Id = "Auto Farm Scrap", Type = "toggle", Integrated = false, Desc = "Membutuhkan integrasi objek scrap game." },
+			{ Id = "Auto Farm Gems", Type = "toggle", Integrated = false, Desc = "Membutuhkan integrasi objek gems game." },
+			{ Id = "Auto Collect Resources", Type = "toggle", Integrated = false, Desc = "Membutuhkan integrasi resource game." },
+			{ Id = "Auto Harvest", Type = "toggle", Integrated = false, Desc = "Membutuhkan integrasi mekanisme panen game." },
+			{ Id = "Auto Cook", Type = "toggle", Integrated = false, Desc = "Membutuhkan integrasi stasiun masak game." },
+			{ Id = "Resource Counter", Type = "info", Integrated = false, Desc = "Membutuhkan integrasi data resource game." },
+			{ Id = "Farm Waypoint", Type = "button", Integrated = false, Desc = "Membutuhkan koordinat area farm game." },
+		},
+	},
+	{
+		Name = "COMBAT",
+		Icon = "⚔",
+		Features = {
+			{ Id = "Enemy ESP", Type = "toggle", Integrated = false, Desc = "Membutuhkan integrasi entitas musuh game." },
+			{ Id = "Enemy Tracker", Type = "toggle", Integrated = false, Desc = "Membutuhkan integrasi pelacakan musuh game." },
+			{ Id = "Boss Tracker", Type = "toggle", Integrated = false, Desc = "Membutuhkan integrasi entitas boss game." },
+			{ Id = "Health Bar ESP", Type = "toggle", Integrated = false, Desc = "Membutuhkan integrasi health musuh game." },
+			{ Id = "Distance Display", Type = "toggle", Integrated = false, Desc = "Membutuhkan integrasi target entitas game." },
+			{ Id = "Weapon Information", Type = "info", Integrated = false, Desc = "Membutuhkan integrasi data senjata game." },
+			{ Id = "Damage Statistics", Type = "info", Integrated = false, Desc = "Membutuhkan integrasi statistik damage game." },
+			{ Id = "Combat Notifications", Type = "toggle", Integrated = false, Desc = "Membutuhkan integrasi event pertarungan game." },
+		},
+	},
+	{
+		Name = "RESCUE CHILDREN",
+		Icon = "★",
+		Features = {
+			{ Id = "Children ESP", Type = "toggle", Integrated = false, Desc = "Membutuhkan integrasi objek anak hilang game." },
+			{ Id = "Children Tracker", Type = "toggle", Integrated = false, Desc = "Membutuhkan integrasi pelacakan anak game." },
+			{ Id = "Rescue Waypoint", Type = "button", Integrated = false, Desc = "Membutuhkan integrasi lokasi penyelamatan game." },
+			{ Id = "Rescue Counter", Type = "info", Integrated = false, Desc = "Membutuhkan integrasi penghitung penyelamatan." },
+			{ Id = "Rescue Progress", Type = "info", Integrated = false, Desc = "Membutuhkan integrasi progres penyelamatan." },
+			{ Id = "Missing Children Locator", Type = "button", Integrated = false, Desc = "Membutuhkan integrasi posisi anak game." },
+			{ Id = "Rescue Notifications", Type = "toggle", Integrated = false, Desc = "Membutuhkan integrasi event penyelamatan." },
+			{ Id = "Rescue Checklist", Type = "info", Integrated = false, Desc = "Membutuhkan integrasi daftar target game." },
+		},
+	},
+	{
+		Name = "STRONGHOLD",
+		Icon = "▣",
+		Features = {
+			{ Id = "Stronghold Locator", Type = "button", Integrated = false, Desc = "Membutuhkan integrasi lokasi stronghold game." },
+			{ Id = "Stronghold ESP", Type = "toggle", Integrated = false, Desc = "Membutuhkan integrasi area stronghold game." },
+			{ Id = "Enemy Counter", Type = "info", Integrated = false, Desc = "Membutuhkan integrasi jumlah musuh stronghold." },
+			{ Id = "Loot Tracker", Type = "toggle", Integrated = false, Desc = "Membutuhkan integrasi objek loot stronghold." },
+			{ Id = "Raid Progress", Type = "info", Integrated = false, Desc = "Membutuhkan integrasi progres raid game." },
+			{ Id = "Raid Status", Type = "info", Integrated = false, Desc = "Membutuhkan integrasi status raid game." },
+			{ Id = "Stronghold Waypoint", Type = "button", Integrated = false, Desc = "Membutuhkan integrasi koordinat stronghold." },
+			{ Id = "Boss Information", Type = "info", Integrated = false, Desc = "Membutuhkan integrasi data boss stronghold." },
+		},
+	},
+	{
+		Name = "ESP",
+		Icon = "◈",
+		Features = {
+			{ Id = "Player ESP", Type = "toggle", Integrated = false, Desc = "Membutuhkan integrasi ESP pemain game." },
+			{ Id = "Enemy ESP", Type = "toggle", Integrated = false, Desc = "Membutuhkan integrasi entitas musuh game." },
+			{ Id = "Animal ESP", Type = "toggle", Integrated = false, Desc = "Membutuhkan integrasi entitas satwa hutan." },
+			{ Id = "Item ESP", Type = "toggle", Integrated = false, Desc = "Membutuhkan integrasi objek item dunia game." },
+			{ Id = "Chest ESP", Type = "toggle", Integrated = false, Desc = "Membutuhkan integrasi objek chest game." },
+			{ Id = "Resource ESP", Type = "toggle", Integrated = false, Desc = "Membutuhkan integrasi objek resource game." },
+			{ Id = "Distance ESP", Type = "toggle", Integrated = false, Desc = "Membutuhkan integrasi target ESP aktif." },
+			{ Id = "Name ESP", Type = "toggle", Integrated = false, Desc = "Membutuhkan integrasi target ESP aktif." },
+			{ Id = "Health ESP", Type = "toggle", Integrated = false, Desc = "Membutuhkan integrasi target HP entitas." },
+			{ Id = "Tracers", Type = "toggle", Integrated = false, Desc = "Membutuhkan integrasi target objek ESP." },
+		},
+	},
+	{
+		Name = "TELEPORT",
+		Icon = "➤",
+		Features = {
+			{ Id = "Teleport to Camp", Type = "button", Integrated = false, Desc = "Membutuhkan koordinat/objek Camp game.", Action = function()
+				notify("Teleport to Camp", "Objek/koordinat Camp belum diintegrasikan.", "warning")
+			end },
+			{ Id = "Teleport to Player", Type = "button", Integrated = true, Desc = "Teleport ke pemain lain pertama yang tersedia.", Action = function()
+				for _, plr in ipairs(Players:GetPlayers()) do
+					if plr ~= LocalPlayer and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") then
+						teleportToCFrame(plr.Character.HumanoidRootPart.CFrame, "Player: " .. plr.Name)
+						return
+					end
+				end
+				notify("Teleport to Player", "Tidak ada pemain lain tersedia.", "warning")
+			end },
+			{ Id = "Saved Locations", Type = "info", Integrated = true, Desc = "Menampilkan jumlah lokasi tersimpan.", Action = function()
+				local count = 0
+				for _ in pairs(Vortex.SavedPositions) do count += 1 end
+				notify("Saved Locations", "Jumlah lokasi tersimpan: " .. tostring(count), "info")
+			end },
+			{ Id = "Custom Waypoint", Type = "button", Integrated = true, Desc = "Simpan posisi saat ini sebagai Custom Waypoint.", Action = function()
+				saveCurrentPosition("CustomWaypoint")
+			end },
+			{ Id = "Return to Previous Position", Type = "button", Integrated = true, Desc = "Kembali ke posisi sebelum teleport terakhir.", Action = function()
+				if Vortex.LastPosition then
+					teleportToCFrame(Vortex.LastPosition, "Previous Position")
+				else
+					notify("Return to Previous Position", "Belum ada posisi sebelumnya.", "warning")
+				end
+			end },
+			{ Id = "Position Coordinates", Type = "info", Integrated = true, Desc = "Menampilkan koordinat X, Y, Z saat ini.", Action = function()
+				local root = getRootPart()
+				if root then
+					local p = root.Position
+					notify("Position Coordinates", string.format("X: %.1f | Y: %.1f | Z: %.1f", p.X, p.Y, p.Z), "info")
+				end
+			end },
+			{ Id = "Teleport History", Type = "info", Integrated = true, Desc = "Menampilkan jumlah riwayat teleport sesi ini.", Action = function()
+				notify("Teleport History", "Total riwayat teleport: " .. tostring(#Vortex.TeleportHistory), "info")
+			end },
+		},
+	},
+	{
+		Name = "LOCAL",
+		Icon = "⚡",
+		Features = {
+			{ Id = "Fly", Type = "toggle", Integrated = true, Desc = "Terbang bebas menggunakan kontrol gerak / kamera.", Action = function(val) toggleFly(val) end },
+			{ Id = "No Clip", Type = "toggle", Integrated = true, Desc = "Menembus dinding dan bagian padat karakter.", Action = function(val) toggleNoClip(val) end },
+			{ Id = "Infinite Jump", Type = "toggle", Integrated = true, Desc = "Melompat berulang kali tanpa menyentuh tanah.", Action = function(val) toggleInfiniteJump(val) end },
+			{ Id = "Walk Speed", Type = "slider", Integrated = true, Min = 8, Max = 120, Default = 16, Desc = "Mengatur kecepatan jalan karakter.", Action = function(val)
+				Vortex.Settings.WalkSpeed = val
+				applyMovementStats()
+			end },
+			{ Id = "Jump Power", Type = "slider", Integrated = true, Min = 20, Max = 200, Default = 50, Desc = "Mengatur kekuatan lompatan karakter.", Action = function(val)
+				Vortex.Settings.JumpPower = val
+				applyMovementStats()
+			end },
+			{ Id = "Fly Speed", Type = "slider", Integrated = true, Min = 15, Max = 200, Default = 50, Desc = "Mengatur kecepatan saat Fly aktif.", Action = function(val)
+				Vortex.Settings.FlySpeed = val
+			end },
+			{ Id = "Character Reset", Type = "button", Integrated = true, Desc = "Meriset kesehatan karakter saat ini.", Action = function()
+				local hum = getHumanoid()
+				if hum then hum.Health = 0; notify("Character Reset", "Karakter direset.", "info") end
+			end },
+			{ Id = "Movement Presets", Type = "button", Integrated = true, Desc = "Preset gerak cepat (Speed 32 / Jump 75).", Action = function()
+				Vortex.Settings.WalkSpeed = 32
+				Vortex.Settings.JumpPower = 75
+				applyMovementStats()
+				notify("Movement Presets", "Preset gerak cepat diterapkan.", "success")
+			end },
+			{ Id = "Save Position", Type = "button", Integrated = true, Desc = "Menyimpan koordinat posisi saat ini.", Action = function()
+				saveCurrentPosition("LocalSave")
+			end },
+			{ Id = "Load Position", Type = "button", Integrated = true, Desc = "Kembali ke koordinat posisi tersimpan.", Action = function()
+				local cf = Vortex.SavedPositions["LocalSave"] or Vortex.LastPosition
+				if cf then teleportToCFrame(cf, "Loaded Position") else notify("Load Position", "Belum ada posisi tersimpan.", "warning") end
+			end },
+		},
+	},
+	{
+		Name = "PLAYER",
+		Icon = "◉",
+		Features = {
+			{ Id = "Avatar Changer", Type = "button", Integrated = false, Desc = "Membutuhkan integrasi/izin avatar game." },
+			{ Id = "Copy Avatar by Username", Type = "button", Integrated = false, Desc = "Membutuhkan integrasi avatar game." },
+			{ Id = "Copy Username", Type = "button", Integrated = true, Desc = "Menyalin username ke clipboard bila didukung.", Action = function()
+				if typeof(setclipboard) == "function" then setclipboard(LocalPlayer.Name) end
+				notify("Copy Username", "Username: " .. LocalPlayer.Name, "success")
+			end },
+			{ Id = "Copy User ID", Type = "button", Integrated = true, Desc = "Menyalin UserId ke clipboard bila didukung.", Action = function()
+				local uid = tostring(LocalPlayer.UserId)
+				if typeof(setclipboard) == "function" then setclipboard(uid) end
+				notify("Copy User ID", "UserId: " .. uid, "success")
+			end },
+			{ Id = "Health Monitor", Type = "info", Integrated = true, Desc = "Menampilkan HP & MaxHealth karakter.", Action = function()
+				local hum = getHumanoid()
+				if hum then notify("Health Monitor", string.format("HP: %.0f / %.0f", hum.Health, hum.MaxHealth), "info") end
+			end },
+			{ Id = "Character Information", Type = "info", Integrated = true, Desc = "Menampilkan nama & umur akun.", Action = function()
+				notify("Character Information", string.format("%s (%s) | Age: %d hari", LocalPlayer.DisplayName, LocalPlayer.Name, LocalPlayer.AccountAge), "info")
+			end },
+			{ Id = "Player List", Type = "info", Integrated = true, Desc = "Menampilkan daftar pemain di server.", Action = function()
+				local names = {}
+				for _, p in ipairs(Players:GetPlayers()) do table.insert(names, p.Name) end
+				notify("Player List", table.concat(names, ", "), "info")
+			end },
+			{ Id = "Player Teleport", Type = "button", Integrated = true, Desc = "Teleport ke pemain lain tersedia.", Action = function()
+				for _, p in ipairs(Players:GetPlayers()) do
+					if p ~= LocalPlayer and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
+						teleportToCFrame(p.Character.HumanoidRootPart.CFrame, p.Name)
+						return
+					end
+				end
+				notify("Player Teleport", "Tidak ada target pemain lain.", "warning")
+			end },
+			{ Id = "Respawn", Type = "button", Integrated = true, Desc = "Memicu respawn karakter.", Action = function()
+				local hum = getHumanoid()
+				if hum then hum.Health = 0; notify("Respawn", "Karakter sedang di-respawn.", "info") end
+			end },
+		},
+	},
+	{
+		Name = "VISUAL",
+		Icon = "☀",
+		Features = {
+			{ Id = "Full Bright", Type = "toggle", Integrated = true, Desc = "Meningkatkan pencahayaan lingkungan.", Action = function(val) State.FullBright = val; setFeatureState("Full Bright", val); applyVisualEffects() end },
+			{ Id = "Night Vision", Type = "toggle", Integrated = true, Desc = "Efek penglihatan malam ColorCorrection.", Action = function(val) State.NightVision = val; setFeatureState("Night Vision", val); applyVisualEffects() end },
+			{ Id = "Remove Fog", Type = "toggle", Integrated = true, Desc = "Menghilangkan kabut pada Lighting.", Action = function(val) State.RemoveFog = val; setFeatureState("Remove Fog", val); applyVisualEffects() end },
+			{ Id = "Camera FOV", Type = "slider", Integrated = true, Min = 40, Max = 120, Default = 70, Desc = "Mengatur sudut pandang kamera.", Action = function(val) Vortex.Settings.FOV = val; if Camera then Camera.FieldOfView = val end end },
+			{ Id = "Graphics Settings", Type = "slider", Integrated = true, Min = 1, Max = 10, Default = 5, Desc = "Mengatur level kualitas grafis klien.", Action = function(val)
+				safeCall(function() UserSettings():GetService("UserGameSettings").SavedQualityLevel = math.clamp(val, 1, 10) end)
+			end },
+			{ Id = "Hide Name Tags", Type = "toggle", Integrated = true, Desc = "Menyembunyikan BillboardGui nama pemain.", Action = function(val) State.HideNameTags = val; setFeatureState("Hide Name Tags", val); applyVisualEffects() end },
+			{ Id = "Disable Particles", Type = "toggle", Integrated = true, Desc = "Menonaktifkan partikel/trail/beam.", Action = function(val) State.DisableParticles = val; setFeatureState("Disable Particles", val); applyVisualEffects() end },
+			{ Id = "Daylight Visual", Type = "toggle", Integrated = true, Desc = "Mengatur waktu pencahayaan siang hari.", Action = function(val) State.DaylightVisual = val; setFeatureState("Daylight Visual", val); applyVisualEffects() end },
+			{ Id = "Color Customization", Type = "toggle", Integrated = true, Desc = "Koreksi warna layar ungu/cerah.", Action = function(val) State.ColorCustom = val; setFeatureState("Color Customization", val); applyVisualEffects() end },
+		},
+	},
+	{
+		Name = "INVENTORY",
+		Icon = "☰",
+		Features = {
+			{ Id = "Inventory Viewer", Type = "info", Integrated = false, Desc = "Membutuhkan integrasi sistem inventori game." },
+			{ Id = "Item Counter", Type = "info", Integrated = false, Desc = "Membutuhkan integrasi data item game." },
+			{ Id = "Weapon Information", Type = "info", Integrated = false, Desc = "Membutuhkan integrasi data senjata game." },
+			{ Id = "Resource Counter", Type = "info", Integrated = false, Desc = "Membutuhkan integrasi resource game." },
+			{ Id = "Food Counter", Type = "info", Integrated = false, Desc = "Membutuhkan integrasi makanan game." },
+			{ Id = "Equipment Information", Type = "info", Integrated = false, Desc = "Membutuhkan integrasi perlengkapan game." },
+			{ Id = "Quick Item Search", Type = "button", Integrated = false, Desc = "Membutuhkan integrasi daftar item game." },
+		},
+	},
+	{
+		Name = "SETTINGS",
+		Icon = "❖",
+		Features = {
+			{ Id = "UI Theme", Type = "button", Integrated = true, Desc = "Berganti tema Neon Void / Midnight Violet.", Action = function()
+				Vortex.Settings.ThemeName = (Vortex.Settings.ThemeName == "Neon Void") and "Midnight Violet" or "Neon Void"
+				notify("UI Theme", "Tema aktif: " .. Vortex.Settings.ThemeName, "success")
+			end },
+			{ Id = "Accent Color", Type = "button", Integrated = true, Desc = "Mengganti aksen warna ungu neon.", Action = function()
+				if Vortex.Settings.AccentPreset == "Neon Purple" then
+					Vortex.Settings.AccentPreset = "Electric Orchid"
+					Vortex.Theme.Accent = Color3.fromRGB(217, 70, 239)
+				else
+					Vortex.Settings.AccentPreset = "Neon Purple"
+					Vortex.Theme.Accent = Color3.fromRGB(168, 85, 247)
+				end
+				notify("Accent Color", "Aksen warna: " .. Vortex.Settings.AccentPreset, "success")
+			end },
+			{ Id = "UI Scale", Type = "slider", Integrated = true, Min = 0.75, Max = 1.25, Default = 1.0, Desc = "Mengatur skala ukuran UI.", Action = function(val)
+				Vortex.Settings.UIScale = math.floor(val * 100) / 100
+				if Vortex.UIScaleInstance then Vortex.UIScaleInstance.Scale = Vortex.Settings.UIScale end
+			end },
+			{ Id = "UI Transparency", Type = "slider", Integrated = true, Min = 0, Max = 0.45, Default = 0.08, Desc = "Mengatur transparansi panel utama.", Action = function(val)
+				Vortex.Settings.UITransparency = val
+				if Vortex.MainFrame then Vortex.MainFrame.BackgroundTransparency = val end
+			end },
+			{ Id = "Keybind Settings", Type = "button", Integrated = true, Desc = "Menampilkan keybind toggle (RightShift).", Action = function()
+				notify("Keybind Settings", "Tombol toggle: " .. Vortex.Settings.ToggleKey.Name, "info")
+			end },
+			{ Id = "Save Configuration", Type = "button", Integrated = true, Desc = "Menyimpan pengaturan & favorit.", Action = saveConfiguration },
+			{ Id = "Load Configuration", Type = "button", Integrated = true, Desc = "Memuat pengaturan & favorit tersimpan.", Action = loadConfiguration },
+			{ Id = "Reset Settings", Type = "button", Integrated = true, Desc = "Mengembalikan pengaturan ke awal.", Action = resetSettings },
+			{ Id = "Minimize Hub", Type = "button", Integrated = true, Desc = "Meminimalkan jendela utama.", Action = function()
+				if Vortex.SetMinimized then Vortex.SetMinimized(true) end
+			end },
+			{ Id = "Reopen Hub", Type = "button", Integrated = true, Desc = "Membuka kembali jendela utama.", Action = function()
+				if Vortex.SetMinimized then Vortex.SetMinimized(false) end
+			end },
+		},
+	},
+}
+
+local function buildHubUI()
+	local parentGui = LocalPlayer:WaitForChild("PlayerGui")
+	local existing = parentGui:FindFirstChild("VortexHubV4_GUI")
+	if existing then existing:Destroy() end
+
+	local screenGui = Instance.new("ScreenGui")
+	screenGui.Name = "VortexHubV4_GUI"
+	screenGui.ResetOnSpawn = false
+	screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	screenGui.IgnoreGuiInset = true
+	screenGui.Parent = parentGui
+
+	NotifyHolder = Instance.new("Frame")
+	NotifyHolder.Name = "NotifyHolder"
+	NotifyHolder.Size = UDim2.new(0, 290, 0, 320)
+	NotifyHolder.Position = UDim2.new(1, -304, 0, 16)
+	NotifyHolder.BackgroundTransparency = 1
+	NotifyHolder.Parent = screenGui
+
+	local notifyLayout = Instance.new("UIListLayout")
+	notifyLayout.Padding = UDim.new(0, 8)
+	notifyLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	notifyLayout.Parent = NotifyHolder
+
+	local reopenBtn = Instance.new("TextButton")
+	reopenBtn.Name = "VortexReopenButton"
+	reopenBtn.Size = UDim2.new(0, 136, 0, 38)
+	reopenBtn.Position = UDim2.new(0, 14, 0.5, -19)
+	reopenBtn.BackgroundColor3 = Vortex.Theme.BgCard
+	reopenBtn.TextColor3 = Vortex.Theme.TextPrimary
+	reopenBtn.Font = Enum.Font.GothamBold
+	reopenBtn.TextSize = 12
+	reopenBtn.Text = "◈ VORTEX V4"
+	reopenBtn.Visible = false
+	reopenBtn.Parent = screenGui
+	Instance.new("UICorner", reopenBtn).CornerRadius = UDim.new(0, 10)
+	local reopenStroke = Instance.new("UIStroke", reopenBtn)
+	reopenStroke.Color = Vortex.Theme.NeonPurple
+	reopenStroke.Thickness = 1.6
+
+	local mainFrame = Instance.new("Frame")
+	mainFrame.Name = "MainFrame"
+	mainFrame.Size = UDim2.new(0.76, 0, 0.74, 0)
+	mainFrame.Position = UDim2.new(0.12, 0, 0.13, 0)
+	mainFrame.BackgroundColor3 = Vortex.Theme.BgPrimary
+	mainFrame.BackgroundTransparency = Vortex.Settings.UITransparency
+	mainFrame.BorderSizePixel = 0
+	mainFrame.ClipsDescendants = true
+	mainFrame.Parent = screenGui
+	Vortex.MainFrame = mainFrame
+
+	local sizeConstraint = Instance.new("UISizeConstraint", mainFrame)
+	sizeConstraint.MinSize = Vector2.new(330, 260)
+	sizeConstraint.MaxSize = Vector2.new(960, 640)
+
+	local uiScale = Instance.new("UIScale", mainFrame)
+	uiScale.Scale = Vortex.Settings.UIScale
+	Vortex.UIScaleInstance = uiScale
+
+	Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 14)
+	local mainStroke = Instance.new("UIStroke", mainFrame)
+	mainStroke.Color = Vortex.Theme.NeonPurple
+	mainStroke.Thickness = 1.8
+
+	local topBar = Instance.new("Frame")
+	topBar.Name = "TopBar"
+	topBar.Size = UDim2.new(1, 0, 0, 44)
+	topBar.BackgroundColor3 = Vortex.Theme.BgSecondary
+	topBar.BorderSizePixel = 0
+	topBar.Parent = mainFrame
+
+	local titleLabel = Instance.new("TextLabel")
+	titleLabel.Size = UDim2.new(0.55, 0, 1, 0)
+	titleLabel.Position = UDim2.new(0, 14, 0, 0)
+	titleLabel.BackgroundTransparency = 1
+	titleLabel.Font = Enum.Font.GothamBold
+	titleLabel.TextSize = 13
+	titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+	titleLabel.TextColor3 = Vortex.Theme.NeonPurpleBright
+	titleLabel.Text = "VORTEX HUB V4 – EXTREME ULTIMATE EDITION"
+	titleLabel.Parent = topBar
+
+	local perfLabel = Instance.new("TextLabel")
+	perfLabel.Size = UDim2.new(0.28, 0, 1, 0)
+	perfLabel.Position = UDim2.new(0.56, 0, 0, 0)
+	perfLabel.BackgroundTransparency = 1
+	perfLabel.Font = Enum.Font.Code
+	perfLabel.TextSize = 11
+	perfLabel.TextXAlignment = Enum.TextXAlignment.Right
+	perfLabel.TextColor3 = Vortex.Theme.TextMuted
+	perfLabel.Text = "FPS: -- | PING: --ms"
+	perfLabel.Parent = topBar
+
+	local minBtn = Instance.new("TextButton")
+	minBtn.Size = UDim2.new(0, 32, 0, 28)
+	minBtn.Position = UDim2.new(1, -42, 0.5, -14)
+	minBtn.BackgroundColor3 = Vortex.Theme.BgCard
+	minBtn.TextColor3 = Vortex.Theme.TextPrimary
+	minBtn.Font = Enum.Font.GothamBold
+	minBtn.TextSize = 15
+	minBtn.Text = "—"
+	minBtn.Parent = topBar
+	Instance.new("UICorner", minBtn).CornerRadius = UDim.new(0, 6)
+
+	do
+		local dragging = false
+		local dragStart, startPos
+		topBar.InputBegan:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+				dragging = true
+				dragStart = input.Position
+				startPos = mainFrame.Position
+			end
+		end)
+		topBar.InputEnded:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+				dragging = false
+			end
+		end)
+		UserInputService.InputChanged:Connect(function(input)
+			if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+				local delta = input.Position - dragStart
+				mainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+			end
+		end)
+	end
+
+	local bodyFrame = Instance.new("Frame")
+	bodyFrame.Size = UDim2.new(1, 0, 1, -44)
+	bodyFrame.Position = UDim2.new(0, 0, 0, 44)
+	bodyFrame.BackgroundTransparency = 1
+	bodyFrame.Parent = mainFrame
+
+	local sidebar = Instance.new("ScrollingFrame")
+	sidebar.Size = UDim2.new(0, 168, 1, 0)
+	sidebar.BackgroundColor3 = Vortex.Theme.BgSecondary
+	sidebar.BorderSizePixel = 0
+	sidebar.ScrollBarThickness = 3
+	sidebar.ScrollBarImageColor3 = Vortex.Theme.NeonPurple
+	sidebar.CanvasSize = UDim2.new(0, 0, 0, 0)
+	sidebar.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	sidebar.Parent = bodyFrame
+
+	local sideLayout = Instance.new("UIListLayout", sidebar)
+	sideLayout.Padding = UDim.new(0, 6)
+	sideLayout.SortOrder = Enum.SortOrder.LayoutOrder
+
+	local sidePad = Instance.new("UIPadding", sidebar)
+	sidePad.PaddingTop = UDim.new(0, 10)
+	sidePad.PaddingLeft = UDim.new(0, 8)
+	sidePad.PaddingRight = UDim.new(0, 8)
+	sidePad.PaddingBottom = UDim.new(0, 10)
+
+	local rightPanel = Instance.new("Frame")
+	rightPanel.Size = UDim2.new(1, -168, 1, 0)
+	rightPanel.Position = UDim2.new(0, 168, 0, 0)
+	rightPanel.BackgroundTransparency = 1
+	rightPanel.Parent = bodyFrame
+
+	local searchBarHolder = Instance.new("Frame")
+	searchBarHolder.Size = UDim2.new(1, -20, 0, 38)
+	searchBarHolder.Position = UDim2.new(0, 10, 0, 10)
+	searchBarHolder.BackgroundColor3 = Vortex.Theme.BgCard
+	searchBarHolder.BorderSizePixel = 0
+	searchBarHolder.Parent = rightPanel
+	Instance.new("UICorner", searchBarHolder).CornerRadius = UDim.new(0, 8)
+
+	local searchBox = Instance.new("TextBox")
+	searchBox.Size = UDim2.new(1, -16, 1, 0)
+	searchBox.Position = UDim2.new(0, 8, 0, 0)
+	searchBox.BackgroundTransparency = 1
+	searchBox.Font = Enum.Font.Gotham
+	searchBox.TextSize = 12
+	searchBox.TextXAlignment = Enum.TextXAlignment.Left
+	searchBox.TextColor3 = Vortex.Theme.TextPrimary
+	searchBox.PlaceholderColor3 = Vortex.Theme.TextMuted
+	searchBox.PlaceholderText = "Cari fitur VORTEX HUB V4..."
+	searchBox.ClearTextOnFocus = false
+	searchBox.Parent = searchBarHolder
+
+	local contentScroll = Instance.new("ScrollingFrame")
+	contentScroll.Size = UDim2.new(1, -20, 1, -60)
+	contentScroll.Position = UDim2.new(0, 10, 0, 54)
+	contentScroll.BackgroundTransparency = 1
+	contentScroll.BorderSizePixel = 0
+	contentScroll.ScrollBarThickness = 4
+	contentScroll.ScrollBarImageColor3 = Vortex.Theme.NeonPurple
+	contentScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+	contentScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	contentScroll.Parent = rightPanel
+
+	local contentLayout = Instance.new("UIListLayout", contentScroll)
+	contentLayout.Padding = UDim.new(0, 8)
+	contentLayout.SortOrder = Enum.SortOrder.LayoutOrder
+
+	local contentPad = Instance.new("UIPadding", contentScroll)
+	contentPad.PaddingBottom = UDim.new(0, 14)
+
+	local function renderFeatures()
+		for _, child in ipairs(contentScroll:GetChildren()) do
+			if child:IsA("Frame") then child:Destroy() end
+		end
+
+		local query = string.lower(Vortex.SearchQuery or "")
+		local matches = {}
+
+		for _, cat in ipairs(Categories) do
+			if query ~= "" or cat.Name == Vortex.ActiveCategory then
+				for _, feat in ipairs(cat.Features) do
+					if query == "" or string.find(string.lower(feat.Id), query, 1, true) or string.find(string.lower(cat.Name), query, 1, true) then
+						table.insert(matches, { Category = cat.Name, Feature = feat })
+					end
+				end
+			end
+		end
+
+		for idx, item in ipairs(matches) do
+			local feat = item.Feature
+			local isFav = Vortex.Favorites[feat.Id] == true
+
+			local card = Instance.new("Frame")
+			card.Name = "FeatureCard_" .. tostring(idx)
+			card.Size = UDim2.new(1, -6, 0, feat.Type == "slider" and 76 or 64)
+			card.BackgroundColor3 = Vortex.Theme.BgCard
+			card.BackgroundTransparency = 0.05
+			card.BorderSizePixel = 0
+			card.Parent = contentScroll
+			Instance.new("UICorner", card).CornerRadius = UDim.new(0, 10)
+
+			local favBtn = Instance.new("TextButton")
+			favBtn.Size = UDim2.new(0, 26, 0, 26)
+			favBtn.Position = UDim2.new(0, 10, 0, 10)
+			favBtn.BackgroundTransparency = 1
+			favBtn.Font = Enum.Font.GothamBold
+			favBtn.TextSize = 14
+			favBtn.TextColor3 = isFav and Vortex.Theme.Warning or Vortex.Theme.TextMuted
+			favBtn.Text = isFav and "★" or "☆"
+			favBtn.Parent = card
+			favBtn.MouseButton1Click:Connect(function()
+				Vortex.Favorites[feat.Id] = not isFav
+				renderFeatures()
+			end)
+
+			local nameLbl = Instance.new("TextLabel")
+			nameLbl.Size = UDim2.new(0.58, -36, 0, 20)
+			nameLbl.Position = UDim2.new(0, 40, 0, 8)
+			nameLbl.BackgroundTransparency = 1
+			nameLbl.Font = Enum.Font.GothamBold
+			nameLbl.TextSize = 13
+			nameLbl.TextXAlignment = Enum.TextXAlignment.Left
+			nameLbl.TextColor3 = Vortex.Theme.TextPrimary
+			nameLbl.Text = feat.Id
+			nameLbl.Parent = card
+
+			local statusLbl = Instance.new("TextLabel")
+			statusLbl.Size = UDim2.new(0.58, -36, 0, 16)
+			statusLbl.Position = UDim2.new(0, 40, 0, 28)
+			statusLbl.BackgroundTransparency = 1
+			statusLbl.Font = Enum.Font.Gotham
+			statusLbl.TextSize = 11
+			statusLbl.TextXAlignment = Enum.TextXAlignment.Left
+			statusLbl.TextColor3 = feat.Integrated and Vortex.Theme.TextMuted or Vortex.Theme.Warning
+			statusLbl.Text = string.format("[%s] %s", getFeatureStatusLabel(feat.Id, feat.Integrated), feat.Desc)
+			statusLbl.Parent = card
+
+			if feat.Type == "toggle" then
+				local currentState = (Vortex.FeatureStates[feat.Id] and Vortex.FeatureStates[feat.Id].Active) or false
+				local tBtn = Instance.new("TextButton")
+				tBtn.Size = UDim2.new(0, 88, 0, 30)
+				tBtn.Position = UDim2.new(1, -100, 0.5, -15)
+				tBtn.BackgroundColor3 = currentState and Vortex.Theme.Accent or Vortex.Theme.BgSecondary
+				tBtn.TextColor3 = Vortex.Theme.TextPrimary
+				tBtn.Font = Enum.Font.GothamBold
+				tBtn.TextSize = 11
+				tBtn.Text = currentState and "ON" or "OFF"
+				tBtn.Parent = card
+				Instance.new("UICorner", tBtn).CornerRadius = UDim.new(0, 7)
+
+				tBtn.MouseButton1Click:Connect(function()
+					local nextState = not currentState
+					currentState = nextState
+					tBtn.Text = nextState and "ON" or "OFF"
+					tBtn.BackgroundColor3 = nextState and Vortex.Theme.Accent or Vortex.Theme.BgSecondary
+					setFeatureState(feat.Id, nextState)
+					statusLbl.Text = string.format("[%s] %s", getFeatureStatusLabel(feat.Id, feat.Integrated), feat.Desc)
+					if feat.Integrated and type(feat.Action) == "function" then
+						safeCall(feat.Action, nextState)
+					else
+						notify(feat.Id, "Fitur membutuhkan integrasi game.", "warning")
+					end
+				end)
+
+			elseif feat.Type == "slider" then
+				local minV = feat.Min or 0
+				local maxV = feat.Max or 100
+				local valNow = feat.Default or minV
+
+				local valLbl = Instance.new("TextLabel")
+				valLbl.Size = UDim2.new(0, 96, 0, 20)
+				valLbl.Position = UDim2.new(1, -108, 0, 8)
+				valLbl.BackgroundTransparency = 1
+				valLbl.Font = Enum.Font.Code
+				valLbl.TextSize = 12
+				valLbl.TextXAlignment = Enum.TextXAlignment.Right
+				valLbl.TextColor3 = Vortex.Theme.NeonPurpleBright
+				valLbl.Text = tostring(valNow)
+				valLbl.Parent = card
+
+				local track = Instance.new("Frame")
+				track.Size = UDim2.new(1, -56, 0, 8)
+				track.Position = UDim2.new(0, 40, 0, 54)
+				track.BackgroundColor3 = Vortex.Theme.BgSecondary
+				track.BorderSizePixel = 0
+				track.Parent = card
+				Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
+
+				local pct = math.clamp((valNow - minV) / math.max(maxV - minV, 1), 0, 1)
+				local fill = Instance.new("Frame")
+				fill.Size = UDim2.new(pct, 0, 1, 0)
+				fill.BackgroundColor3 = Vortex.Theme.Accent
+				fill.BorderSizePixel = 0
+				fill.Parent = track
+				Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
+
+				local sliding = false
+				local function updateFromX(inputX)
+					local rel = math.clamp((inputX - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1)
+					local computed = (maxV - minV >= 10)
+						and math.floor(minV + (maxV - minV) * rel)
+						or (math.floor((minV + (maxV - minV) * rel) * 10) / 10)
+					valNow = computed
+					fill.Size = UDim2.new(rel, 0, 1, 0)
+					valLbl.Text = tostring(computed)
+					if feat.Integrated and type(feat.Action) == "function" then
+						safeCall(feat.Action, computed)
+					end
+				end
+
+				track.InputBegan:Connect(function(input)
+					if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+						sliding = true
+						updateFromX(input.Position.X)
+					end
+				end)
+				track.InputEnded:Connect(function(input)
+					if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+						sliding = false
+					end
+				end)
+				UserInputService.InputChanged:Connect(function(input)
+					if sliding and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+						updateFromX(input.Position.X)
+					end
+				end)
+
+			else
+				local actBtn = Instance.new("TextButton")
+				actBtn.Size = UDim2.new(0, 96, 0, 30)
+				actBtn.Position = UDim2.new(1, -108, 0.5, -15)
+				actBtn.BackgroundColor3 = feat.Integrated and Vortex.Theme.NeonPurpleDark or Vortex.Theme.BgSecondary
+				actBtn.TextColor3 = Vortex.Theme.TextPrimary
+				actBtn.Font = Enum.Font.GothamBold
+				actBtn.TextSize = 11
+				actBtn.Text = feat.Type == "info" and "CEK INFO" or "JALANKAN"
+				actBtn.Parent = card
+				Instance.new("UICorner", actBtn).CornerRadius = UDim.new(0, 7)
+
+				actBtn.MouseButton1Click:Connect(function()
+					if feat.Integrated and type(feat.Action) == "function" then
+						safeCall(feat.Action)
+					else
+						notify(feat.Id, "Fitur membutuhkan integrasi game.", "warning")
+					end
+				end)
+			end
+		end
+	end
+
+	local catButtons = {}
+	for _, cat in ipairs(Categories) do
+		local btn = Instance.new("TextButton")
+		btn.Name = "Cat_" .. cat.Name
+		btn.Size = UDim2.new(1, 0, 0, 34)
+		btn.BackgroundColor3 = (cat.Name == Vortex.ActiveCategory) and Vortex.Theme.NeonPurpleDark or Vortex.Theme.BgCard
+		btn.TextColor3 = Vortex.Theme.TextPrimary
+		btn.Font = Enum.Font.GothamBold
+		btn.TextSize = 11
+		btn.TextXAlignment = Enum.TextXAlignment.Left
+		btn.Text = string.format(" %s  %s", cat.Icon, cat.Name)
+		btn.Parent = sidebar
+		Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
+		catButtons[cat.Name] = btn
+
+		btn.MouseButton1Click:Connect(function()
+			Vortex.ActiveCategory = cat.Name
+			for k, b in pairs(catButtons) do
+				b.BackgroundColor3 = (k == Vortex.ActiveCategory) and Vortex.Theme.NeonPurpleDark or Vortex.Theme.BgCard
+			end
+			renderFeatures()
+		end)
+	end
+
+	searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+		Vortex.SearchQuery = searchBox.Text
+		renderFeatures()
+	end)
+
+	local function setMinimized(minimized)
+		Vortex.Minimized = minimized
+		mainFrame.Visible = not minimized
+		reopenBtn.Visible = minimized
+	end
+	Vortex.SetMinimized = setMinimized
+
+	minBtn.MouseButton1Click:Connect(function() setMinimized(true) end)
+	reopenBtn.MouseButton1Click:Connect(function() setMinimized(false) end)
+
+	UserInputService.InputBegan:Connect(function(input, gameProcessed)
+		if gameProcessed then return end
+		if input.KeyCode == Vortex.Settings.ToggleKey then
+			setMinimized(not Vortex.Minimized)
+		end
+	end)
+
+	local frameCount, accum = 0, 0
+	RunService.RenderStepped:Connect(function(dt)
+		frameCount += 1
+		accum += dt
+		if accum >= 0.5 then
+			local fps = math.floor(frameCount / accum)
+			local ping = 0
+			pcall(function() ping = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue()) end)
+			perfLabel.Text = string.format("FPS: %d | PING: %dms", fps, ping)
+			frameCount, accum = 0, 0
+		end
+	end)
+
+	local loadingFrame = Instance.new("Frame")
+	loadingFrame.Size = UDim2.new(1, 0, 1, 0)
+	loadingFrame.BackgroundColor3 = Vortex.Theme.BgPrimary
+	loadingFrame.ZIndex = 20
+	loadingFrame.Parent = screenGui
+
+	local loadTitle = Instance.new("TextLabel")
+	loadTitle.Size = UDim2.new(1, -40, 0, 40)
+	loadTitle.Position = UDim2.new(0, 20, 0.42, -20)
+	loadTitle.BackgroundTransparency = 1
+	loadTitle.Font = Enum.Font.GothamBold
+	loadTitle.TextSize = 22
+	loadTitle.TextColor3 = Vortex.Theme.NeonPurpleBright
+	loadTitle.Text = "VORTEX HUB V4"
+	loadTitle.ZIndex = 21
+	loadTitle.Parent = loadingFrame
+
+	local barBg = Instance.new("Frame")
+	barBg.Size = UDim2.new(0.42, 0, 0, 8)
+	barBg.Position = UDim2.new(0.29, 0, 0.52, 0)
+	barBg.BackgroundColor3 = Vortex.Theme.BgCard
+	barBg.BorderSizePixel = 0
+	barBg.ZIndex = 21
+	barBg.Parent = loadingFrame
+	Instance.new("UICorner", barBg).CornerRadius = UDim.new(1, 0)
+
+	local barFill = Instance.new("Frame")
+	barFill.Size = UDim2.new(0, 0, 1, 0)
+	barFill.BackgroundColor3 = Vortex.Theme.NeonPurple
+	barFill.BorderSizePixel = 0
+	barFill.ZIndex = 22
+	barFill.Parent = barBg
+	Instance.new("UICorner", barFill).CornerRadius = UDim.new(1, 0)
+
+	mainFrame.Visible = false
+	renderFeatures()
+
+	task.spawn(function()
+		local t1 = TweenService:Create(barFill, TweenInfo.new(1.0, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Size = UDim2.new(1, 0, 1, 0) })
+		t1:Play()
+		t1.Completed:Wait()
+
+		local t2 = TweenService:Create(loadingFrame, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = 1 })
+		loadTitle.TextTransparency = 1
+		barBg.BackgroundTransparency = 1
+		barFill.BackgroundTransparency = 1
+		t2:Play()
+		t2.Completed:Wait()
+
+		loadingFrame:Destroy()
+		mainFrame.Visible = true
+		notify("VORTEX HUB V4", "Siap digunakan.", "success")
+	end)
+end
+
+safeCall(buildHubUI)

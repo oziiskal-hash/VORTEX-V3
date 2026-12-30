@@ -1,0 +1,2708 @@
+--[[
+================================================================================
+  VORTEX HUB V5 – GODLIKE EDITION (99 Nights in the Forest)
+  Architecture: Modular Single-Script (Utility, State/Config, Controllers, UI)
+  Aesthetic   : Obsidian Black & Purple Neon + Full-Screen Asset 96177671243782
+================================================================================
+
+  PERUBAHAN TERBARU:
+  - Menambahkan latar belakang full-screen menu menggunakan asset ID
+    `rbxassetid://96177671243782` di dalam `MainWindow` dengan `ScaleType.Crop`,
+    serta lapisan gradient gelap agar teks dan kartu fitur tetap jelas terbaca.
+  - Tetap mempertahankan seluruh 20 kategori, fitur, responsivitas mobile/PC,
+    dan perbaikan stabilitas loading.
+
+================================================================================
+  PETUNJUK PEMASANGAN & PENGGUNAAN (INSTALLATION & USAGE GUIDE)
+================================================================================
+  1. PEMASANGAN:
+     - Salin seluruh isi file VORTEX_HUB_V5_GODLIKE.txt ke executor Roblox Anda,
+       atau upload ke `HUB_URL` GitHub Anda agar otomatis dipanggil oleh loader.
+     - Script ini aman dijalankan berulang kali: generasi lama akan dibersihkan
+       otomatis lewat `VortexHubV5Cleanup`.
+
+  2. PENGGUNAAN:
+     - Latar belakang `rbxassetid://96177671243782` tampil penuh memenuhi menu
+       utama saat dibuka.
+     - Geser TopBar untuk memindahkan jendela, atau gunakan tombol floating **V5**
+       (bisa di-drag) / tombol `-` / `RightControl` untuk minimize & reopen.
+     - Gunakan kolom **Quick Search** di atas untuk mencari fitur dari 20 kategori.
+
+  3. PERBEDAAN STATUS FITUR:
+     - [REAL]      : Fungsi nyata Roblox/Executor (Movement, Teleport, Visual,
+                     ESP Billboard/Highlight, Telemetry, Clipboard, Config file).
+     - [GAME-HOOK] : Scan/deteksi objek di `Workspace` & interaksi prompt/tool
+                     yang tervalidasi (tanpa mengarang nama RemoteEvent game).
+     - [UI-PANEL]  : Monitor, checklist, tracker, preset, atau asisten lokal.
+================================================================================
+]]
+
+-- ============================================================================
+-- 1. CORE SERVICES & ENVIRONMENT GUARD
+-- ============================================================================
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+local Workspace = game:GetService("Workspace")
+local Stats = game:GetService("Stats")
+local HttpService = game:GetService("HttpService")
+
+local env = (type(getgenv) == "function" and getgenv()) or _G
+if type(env.VortexHubV5Cleanup) == "function" then
+    pcall(env.VortexHubV5Cleanup)
+end
+
+local generation = (tonumber(env.VortexHubV5Gen) or 0) + 1
+env.VortexHubV5Gen = generation
+local function isAlive()
+    return env.VortexHubV5Gen == generation
+end
+
+local LocalPlayer = Players.LocalPlayer
+if not LocalPlayer then
+    local waited = 0
+    while not Players.LocalPlayer and waited < 8 do
+        waited += task.wait(0.05)
+    end
+    LocalPlayer = Players.LocalPlayer or Players:FindFirstChildWhichIsA("Player")
+end
+
+local MENU_BG_ASSET_ID = "rbxassetid://96177671243782"
+
+-- ============================================================================
+-- 2. UTILITY MODULE
+-- ============================================================================
+local Utility = {}
+Utility.Connections = {}
+Utility.CleanupTasks = {}
+
+function Utility:TrackConnection(conn)
+    if conn then
+        table.insert(self.Connections, conn)
+    end
+    return conn
+end
+
+function Utility:TrackCleanup(fn)
+    if type(fn) == "function" then
+        table.insert(self.CleanupTasks, fn)
+    end
+end
+
+function Utility:GetCharacter(plr)
+    plr = plr or LocalPlayer
+    return plr and plr.Character
+end
+
+function Utility:GetHumanoid(plr)
+    local char = self:GetCharacter(plr)
+    return char and char:FindFirstChildOfClass("Humanoid")
+end
+
+function Utility:GetRoot(plr)
+    local char = self:GetCharacter(plr)
+    if not char then return nil end
+    return char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart
+end
+
+function Utility:GetPosition(plr)
+    local root = self:GetRoot(plr)
+    return root and root.Position or nil
+end
+
+function Utility:FormatTime(sec)
+    sec = math.max(0, math.floor(tonumber(sec) or 0))
+    local h = math.floor(sec / 3600)
+    local m = math.floor((sec % 3600) / 60)
+    local s = sec % 60
+    if h > 0 then
+        return string.format("%02d:%02d:%02d", h, m, s)
+    end
+    return string.format("%02d:%02d", m, s)
+end
+
+function Utility:FormatVec3(v)
+    if typeof(v) ~= "Vector3" then return "N/A" end
+    return string.format("%.1f, %.1f, %.1f", v.X, v.Y, v.Z)
+end
+
+function Utility:GetPlayerGuiSafe()
+    if not LocalPlayer then return nil end
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if not pg then
+        pg = LocalPlayer:WaitForChild("PlayerGui", 5)
+    end
+    return pg
+end
+
+function Utility:GetGuiParent()
+    local playerGui = self:GetPlayerGuiSafe()
+    local function canParent(target)
+        if not target then return false end
+        local ok = pcall(function()
+            local probe = Instance.new("ScreenGui")
+            probe.Parent = target
+            probe:Destroy()
+        end)
+        return ok
+    end
+
+    if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled and canParent(playerGui) then
+        return playerGui
+    end
+
+    local hiddenGui = nil
+    if type(gethui) == "function" then
+        pcall(function() hiddenGui = gethui() end)
+    end
+    if canParent(hiddenGui) then
+        return hiddenGui
+    end
+
+    local okCore, coreGui = pcall(function() return game:GetService("CoreGui") end)
+    if okCore and canParent(coreGui) then
+        return coreGui
+    end
+
+    return playerGui
+end
+
+-- ============================================================================
+-- 3. SETTINGS, THEMES & CONFIGURATION MODULE
+-- ============================================================================
+local Config = {}
+
+Config.Themes = {
+    PurpleNeon = {
+        Name = "Purple Neon",
+        BgMain = Color3.fromRGB(10, 8, 18),
+        BgPanel = Color3.fromRGB(18, 14, 30),
+        BgCard = Color3.fromRGB(26, 20, 44),
+        BgTop = Color3.fromRGB(14, 10, 25),
+        Accent = Color3.fromRGB(168, 85, 247),
+        Accent2 = Color3.fromRGB(217, 70, 239),
+        Text = Color3.fromRGB(246, 242, 255),
+        SubText = Color3.fromRGB(166, 154, 196),
+        Border = Color3.fromRGB(139, 92, 246),
+    },
+    BlueNeon = {
+        Name = "Blue Neon",
+        BgMain = Color3.fromRGB(8, 12, 20),
+        BgPanel = Color3.fromRGB(13, 20, 34),
+        BgCard = Color3.fromRGB(19, 29, 48),
+        BgTop = Color3.fromRGB(10, 16, 28),
+        Accent = Color3.fromRGB(56, 189, 248),
+        Accent2 = Color3.fromRGB(59, 130, 246),
+        Text = Color3.fromRGB(240, 249, 255),
+        SubText = Color3.fromRGB(148, 178, 208),
+        Border = Color3.fromRGB(34, 211, 238),
+    },
+    RedNeon = {
+        Name = "Red Neon",
+        BgMain = Color3.fromRGB(18, 8, 12),
+        BgPanel = Color3.fromRGB(29, 13, 19),
+        BgCard = Color3.fromRGB(42, 18, 27),
+        BgTop = Color3.fromRGB(24, 10, 15),
+        Accent = Color3.fromRGB(244, 63, 94),
+        Accent2 = Color3.fromRGB(251, 113, 133),
+        Text = Color3.fromRGB(255, 241, 244),
+        SubText = Color3.fromRGB(204, 150, 162),
+        Border = Color3.fromRGB(225, 29, 72),
+    },
+    GreenNeon = {
+        Name = "Green Neon",
+        BgMain = Color3.fromRGB(8, 18, 14),
+        BgPanel = Color3.fromRGB(13, 29, 22),
+        BgCard = Color3.fromRGB(19, 42, 32),
+        BgTop = Color3.fromRGB(10, 23, 18),
+        Accent = Color3.fromRGB(52, 211, 153),
+        Accent2 = Color3.fromRGB(16, 185, 129),
+        Text = Color3.fromRGB(238, 255, 248),
+        SubText = Color3.fromRGB(145, 198, 176),
+        Border = Color3.fromRGB(16, 185, 129),
+    },
+}
+
+Config.Defaults = {
+    AutoWood = false, AutoFood = false, AutoStone = false, AutoScrap = false,
+    AutoGems = false, AutoFuel = false, AutoResources = false, AutoHarvest = false,
+    AutoCook = false, AutoSelectedItem = false, SelectedFarmItem = "Wood",
+    FarmRadius = 35, FarmNotifications = true,
+
+    KillAura = false, AuraRange = 18, EnemyESP = false, BossESP = false,
+    ShowHealthBar = true, ShowCombatDist = true, TargetHighlight = false,
+    GoodMode = false, CombatNotifications = true,
+
+    ChildrenESP = false, ChildrenWaypoint = false, RescueNotifications = true,
+    StrongholdESP = false, StrongholdWaypoint = false, StrongholdNotifications = true,
+
+    ESP_Player = false, ESP_Enemy = false, ESP_Animal = false, ESP_Chest = false,
+    ESP_Item = false, ESP_Resource = false, ESP_Boss = false, ESP_Children = false,
+    ESP_Name = true, ESP_Distance = true, ESP_Health = true, ESP_Tracer = false,
+    ESP_Highlight = true, ESP_Skeleton = false, ESP_MaxDistance = 450,
+    ESP_Color = { 168, 85, 247 },
+
+    Fly = false, FlySpeed = 55, NoClip = false, InfiniteJump = false,
+    WalkSpeedEnabled = false, WalkSpeed = 24, JumpPowerEnabled = false, JumpPower = 65,
+
+    FullBright = false, NightVision = false, RemoveFog = false, CameraFOV = 70,
+    HideNameTags = false, DisableParticles = false, DisableShadows = false,
+    Brightness = 2, Contrast = 0, VisualColor = { 216, 180, 254 },
+
+    AutoSaveConfig = false, AutoUpdateDash = true, AutoRefreshPlayers = true,
+    AutoRefreshResources = true, AutoRefreshESP = true, AutoNotification = true,
+    AutoRestoreSettings = false,
+
+    ThemeName = "PurpleNeon", CustomAccent = { 168, 85, 247 }, UseCustomAccent = false,
+    UIScale = 1.0, UITransparency = 0.08, FontIndex = 1, AnimationsEnabled = true,
+    ButtonStyle = "Rounded", SidebarStyle = "Expanded", ActiveProfile = "Default",
+    KeybindToggle = "RightControl", MobileMode = UserInputService.TouchEnabled,
+    DebugMode = false,
+}
+
+Config.State = {}
+for k, v in pairs(Config.Defaults) do
+    Config.State[k] = (type(v) == "table") and table.clone(v) or v
+end
+
+Config.Favorites = {}
+Config.ActivityLog = {}
+Config.Notifications = {}
+Config.SearchHistory = {}
+Config.TeleportHistory = {}
+Config.SavedWaypoints = {
+    { Name = "Campfire / Center", Pos = Vector3.new(0, 10, 0), Fav = true },
+}
+Config.Profiles = { Default = {} }
+
+Config.FilePath = "VortexHubV5_Config.json"
+Config.BackupPath = "VortexHubV5_Backup.json"
+
+function Config:PushLog(category, message, level)
+    level = level or "INFO"
+    local stamp = os.date("%H:%M:%S")
+    local entry = string.format("[%s][%s][%s] %s", stamp, level, category, tostring(message))
+    table.insert(self.ActivityLog, 1, entry)
+    if #self.ActivityLog > 120 then table.remove(self.ActivityLog) end
+    if self.State.DebugMode and level == "DEBUG" then
+        warn("[VORTEX DEBUG] " .. entry)
+    end
+end
+
+function Config:Serialize()
+    local wps = {}
+    for _, wp in ipairs(self.SavedWaypoints) do
+        table.insert(wps, {
+            Name = wp.Name,
+            Pos = { wp.Pos.X, wp.Pos.Y, wp.Pos.Z },
+            Fav = wp.Fav == true,
+        })
+    end
+    return HttpService:JSONEncode({
+        State = self.State,
+        Favorites = self.Favorites,
+        SavedWaypoints = wps,
+        Profiles = self.Profiles,
+    })
+end
+
+function Config:Deserialize(raw)
+    if type(raw) ~= "string" or raw == "" then
+        return false, "Empty config"
+    end
+    local ok, data = pcall(function() return HttpService:JSONDecode(raw) end)
+    if not ok or type(data) ~= "table" then
+        return false, "Invalid JSON"
+    end
+    if type(data.State) == "table" then
+        for k, v in pairs(data.State) do
+            if self.Defaults[k] ~= nil then
+                self.State[k] = (type(v) == "table") and table.clone(v) or v
+            end
+        end
+    end
+    if type(data.Favorites) == "table" then self.Favorites = data.Favorites end
+    if type(data.SavedWaypoints) == "table" then
+        local restored = {}
+        for _, wp in ipairs(data.SavedWaypoints) do
+            if type(wp) == "table" and type(wp.Pos) == "table" and #wp.Pos >= 3 then
+                table.insert(restored, {
+                    Name = tostring(wp.Name or "Waypoint"),
+                    Pos = Vector3.new(tonumber(wp.Pos[1]) or 0, tonumber(wp.Pos[2]) or 10, tonumber(wp.Pos[3]) or 0),
+                    Fav = wp.Fav == true,
+                })
+            end
+        end
+        if #restored > 0 then self.SavedWaypoints = restored end
+    end
+    if type(data.Profiles) == "table" then self.Profiles = data.Profiles end
+    return true, "Loaded"
+end
+
+function Config:SaveToFile(path)
+    path = path or self.FilePath
+    if type(writefile) ~= "function" then
+        return false, "writefile() unavailable"
+    end
+    local ok, err = pcall(function() writefile(path, self:Serialize()) end)
+    if not ok then return false, tostring(err) end
+    self:PushLog("CONFIG", "Saved to " .. path, "OK")
+    return true, "Saved to " .. path
+end
+
+function Config:LoadFromFile(path)
+    path = path or self.FilePath
+    if type(isfile) ~= "function" or type(readfile) ~= "function" then
+        return false, "File API unavailable"
+    end
+    local exists = false
+    pcall(function() exists = isfile(path) end)
+    if not exists then
+        return false, "Config file not found"
+    end
+    local okRead, content = pcall(function() return readfile(path) end)
+    if not okRead then return false, tostring(content) end
+    return self:Deserialize(content)
+end
+
+function Config:ResetState()
+    for k, v in pairs(self.Defaults) do
+        self.State[k] = (type(v) == "table") and table.clone(v) or v
+    end
+end
+
+-- ============================================================================
+-- 4. FEATURE CONTROLLERS MODULE
+-- ============================================================================
+local Controllers = {}
+Controllers.SessionStart = os.clock()
+Controllers.PreviousPosition = nil
+Controllers.SavedPosition = nil
+Controllers.RescueTargetCount = 0
+Controllers.ResourceTarget = 50
+
+Controllers.ResourceChecklist = {
+    { Label = "Gather Wood & Fuel", Done = false },
+    { Label = "Gather Food & Healing", Done = false },
+    { Label = "Gather Stone & Scrap", Done = false },
+    { Label = "Locate Children / Stronghold", Done = false },
+}
+Controllers.BaseChecklist = {
+    { Label = "Campfire Active & Fueled", Done = false },
+    { Label = "Light & Safe Zone Ready", Done = false },
+    { Label = "Supplies Organized", Done = false },
+}
+Controllers.StrongholdChecklist = {
+    { Label = "Locate Stronghold", Done = false },
+    { Label = "Clear Threats", Done = false },
+    { Label = "Collect Loot", Done = false },
+}
+
+Controllers.OrigLighting = {
+    Brightness = Lighting.Brightness,
+    ClockTime = Lighting.ClockTime,
+    FogEnd = Lighting.FogEnd,
+    FogStart = Lighting.FogStart,
+    GlobalShadows = Lighting.GlobalShadows,
+    Ambient = Lighting.Ambient,
+    OutdoorAmbient = Lighting.OutdoorAmbient,
+}
+
+Controllers.ScanCache = {
+    LastScan = 0,
+    Wood = {}, Food = {}, Stone = {}, Scrap = {}, Gems = {}, Fuel = {}, Resources = {},
+    Enemies = {}, Bosses = {}, Animals = {}, Children = {}, Chests = {}, Items = {},
+    Camp = nil, Stronghold = nil,
+}
+
+local KEYWORDS = {
+    Wood = { "wood", "log", "timber", "plank", "twig", "branch" },
+    Food = { "food", "berry", "apple", "meat", "steak", "carrot", "stew", "cook", "ration" },
+    Stone = { "stone", "rock", "boulder", "ore", "pebble" },
+    Scrap = { "scrap", "metal", "iron", "gear", "bolt", "junk", "part" },
+    Gems = { "gem", "diamond", "crystal", "ruby", "emerald", "shard" },
+    Fuel = { "fuel", "coal", "charcoal", "oil", "gas", "torch", "firewood" },
+    Enemy = { "enemy", "monster", "cultist", "raider", "zombie", "hostile", "fiend", "wendigo" },
+    Boss = { "boss", "alpha", "elder", "king", "lord", "warden", "goliath" },
+    Animal = { "deer", "wolf", "bear", "rabbit", "bunny", "fox", "boar", "animal", "critter" },
+    Children = { "child", "kid", "missing", "lost", "survivor", "orphan" },
+    Chest = { "chest", "crate", "box", "cache", "supply" },
+    Camp = { "campfire", "bonfire", "camp", "firepit", "hearth" },
+    Stronghold = { "stronghold", "fort", "bunker", "citadel", "outpost", "ruin", "shrine" },
+}
+
+local function nameMatches(name, list)
+    local lower = string.lower(tostring(name or ""))
+    for _, kw in ipairs(list) do
+        if string.find(lower, kw, 1, true) then return true end
+    end
+    return false
+end
+
+local function getObjectPosition(inst)
+    if not inst or not inst.Parent then return nil end
+    if inst:IsA("BasePart") then return inst.Position end
+    if inst:IsA("Model") then
+        local ok, cf = pcall(function() return inst:GetPivot() end)
+        if ok and typeof(cf) == "CFrame" then return cf.Position end
+        local part = inst:FindFirstChildWhichIsA("BasePart", true)
+        return part and part.Position or nil
+    end
+    return nil
+end
+
+function Controllers:ScanWorld(force)
+    local now = os.clock()
+    if not force and (now - self.ScanCache.LastScan) < 1.35 then
+        return self.ScanCache
+    end
+    self.ScanCache.LastScan = now
+
+    local wood, food, stone, scrap, gems, fuel, resources = {}, {}, {}, {}, {}, {}, {}
+    local enemies, bosses, animals, children, chests, items = {}, {}, {}, {}, {}, {}
+    local campObj, strongholdObj = nil, nil
+    local myPos = Utility:GetPosition(LocalPlayer)
+    local scanned = 0
+
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        scanned += 1
+        if scanned > 1600 then break end
+        if obj:IsA("BasePart") or obj:IsA("Model") then
+            local pos = getObjectPosition(obj)
+            if pos then
+                local ancestorModel = obj:IsA("Model") and obj or obj:FindFirstAncestorOfClass("Model")
+                local isPlr = ancestorModel and (Players:GetPlayerFromCharacter(ancestorModel) ~= nil)
+                if not isPlr then
+                    local n = obj.Name
+                    if not campObj and nameMatches(n, KEYWORDS.Camp) then
+                        campObj = { Instance = obj, Name = n, Position = pos }
+                    end
+                    if not strongholdObj and nameMatches(n, KEYWORDS.Stronghold) then
+                        strongholdObj = { Instance = obj, Name = n, Position = pos }
+                    end
+                    if nameMatches(n, KEYWORDS.Boss) then table.insert(bosses, { Instance = obj, Name = n, Position = pos })
+                    elseif nameMatches(n, KEYWORDS.Enemy) then table.insert(enemies, { Instance = obj, Name = n, Position = pos })
+                    elseif nameMatches(n, KEYWORDS.Animal) then table.insert(animals, { Instance = obj, Name = n, Position = pos })
+                    elseif nameMatches(n, KEYWORDS.Children) then table.insert(children, { Instance = obj, Name = n, Position = pos })
+                    elseif nameMatches(n, KEYWORDS.Chest) then table.insert(chests, { Instance = obj, Name = n, Position = pos }) end
+
+                    if nameMatches(n, KEYWORDS.Wood) then
+                        table.insert(wood, { Instance = obj, Name = n, Position = pos })
+                        table.insert(resources, { Instance = obj, Name = n, Position = pos })
+                    elseif nameMatches(n, KEYWORDS.Food) then
+                        table.insert(food, { Instance = obj, Name = n, Position = pos })
+                        table.insert(items, { Instance = obj, Name = n, Position = pos })
+                    elseif nameMatches(n, KEYWORDS.Stone) then
+                        table.insert(stone, { Instance = obj, Name = n, Position = pos })
+                        table.insert(resources, { Instance = obj, Name = n, Position = pos })
+                    elseif nameMatches(n, KEYWORDS.Scrap) then
+                        table.insert(scrap, { Instance = obj, Name = n, Position = pos })
+                        table.insert(resources, { Instance = obj, Name = n, Position = pos })
+                    elseif nameMatches(n, KEYWORDS.Gems) then
+                        table.insert(gems, { Instance = obj, Name = n, Position = pos })
+                        table.insert(resources, { Instance = obj, Name = n, Position = pos })
+                    elseif nameMatches(n, KEYWORDS.Fuel) then
+                        table.insert(fuel, { Instance = obj, Name = n, Position = pos })
+                        table.insert(resources, { Instance = obj, Name = n, Position = pos })
+                    elseif obj:IsA("Tool") or obj:FindFirstChildOfClass("ProximityPrompt") or obj:FindFirstChildOfClass("ClickDetector") then
+                        table.insert(items, { Instance = obj, Name = n, Position = pos })
+                    end
+                end
+            end
+        end
+    end
+
+    if myPos then
+        local function sortNear(t)
+            table.sort(t, function(a, b) return (a.Position - myPos).Magnitude < (b.Position - myPos).Magnitude end)
+        end
+        sortNear(wood); sortNear(food); sortNear(stone); sortNear(scrap); sortNear(gems); sortNear(fuel)
+        sortNear(resources); sortNear(enemies); sortNear(bosses); sortNear(animals); sortNear(children); sortNear(chests); sortNear(items)
+    end
+
+    self.ScanCache.Wood = wood; self.ScanCache.Food = food; self.ScanCache.Stone = stone
+    self.ScanCache.Scrap = scrap; self.ScanCache.Gems = gems; self.ScanCache.Fuel = fuel
+    self.ScanCache.Resources = resources; self.ScanCache.Enemies = enemies; self.ScanCache.Bosses = bosses
+    self.ScanCache.Animals = animals; self.ScanCache.Children = children; self.ScanCache.Chests = chests
+    self.ScanCache.Items = items; self.ScanCache.Camp = campObj; self.ScanCache.Stronghold = strongholdObj
+    return self.ScanCache
+end
+
+function Controllers:InteractWithObject(inst, maxDist)
+    if not inst or not inst.Parent then return false, "Missing target" end
+    local root = Utility:GetRoot(LocalPlayer)
+    local pos = getObjectPosition(inst)
+    if root and pos and maxDist and (root.Position - pos).Magnitude > maxDist then
+        return false, "Out of range"
+    end
+    local okAny = false
+    local prompt = inst:IsA("ProximityPrompt") and inst or inst:FindFirstChildWhichIsA("ProximityPrompt", true)
+    if prompt and prompt.Enabled and type(fireproximityprompt) == "function" then
+        if pcall(fireproximityprompt, prompt) then okAny = true end
+    end
+    local click = inst:IsA("ClickDetector") and inst or inst:FindFirstChildWhichIsA("ClickDetector", true)
+    if click and type(fireclickdetector) == "function" then
+        if pcall(fireclickdetector, click) then okAny = true end
+    end
+    if inst:IsA("Tool") and root then
+        local handle = inst:FindFirstChild("Handle")
+        if handle and handle:IsA("BasePart") and type(firetouchinterest) == "function" then
+            if pcall(function()
+                firetouchinterest(root, handle, 0)
+                firetouchinterest(root, handle, 1)
+            end) then okAny = true end
+        end
+    end
+    return okAny, okAny and "Interacted" or "No prompt/hook"
+end
+
+Controllers.FlyBodyVel = nil
+Controllers.FlyBodyGyro = nil
+
+function Controllers:SetFly(enabled)
+    Config.State.Fly = enabled
+    local root = Utility:GetRoot(LocalPlayer)
+    if not enabled then
+        if self.FlyBodyVel then pcall(function() self.FlyBodyVel:Destroy() end); self.FlyBodyVel = nil end
+        if self.FlyBodyGyro then pcall(function() self.FlyBodyGyro:Destroy() end); self.FlyBodyGyro = nil end
+        return
+    end
+    if root and not self.FlyBodyVel then
+        pcall(function()
+            local bv = Instance.new("BodyVelocity")
+            bv.Name = "VortexFlyVel"
+            bv.MaxForce = Vector3.new(1e6, 1e6, 1e6)
+            bv.Velocity = Vector3.zero
+            bv.Parent = root
+            self.FlyBodyVel = bv
+
+            local bg = Instance.new("BodyGyro")
+            bg.Name = "VortexFlyGyro"
+            bg.MaxTorque = Vector3.new(1e6, 1e6, 1e6)
+            bg.P = 9000
+            bg.CFrame = root.CFrame
+            bg.Parent = root
+            self.FlyBodyGyro = bg
+        end)
+    end
+end
+
+function Controllers:ResetMovement()
+    Config.State.Fly = false
+    Config.State.NoClip = false
+    Config.State.InfiniteJump = false
+    Config.State.WalkSpeedEnabled = false
+    Config.State.JumpPowerEnabled = false
+    self:SetFly(false)
+    local hum = Utility:GetHumanoid(LocalPlayer)
+    if hum then
+        pcall(function()
+            hum.WalkSpeed = 16
+            hum.UseJumpPower = true
+            hum.JumpPower = 50
+        end)
+    end
+end
+
+function Controllers:ResetCharacter()
+    local hum = Utility:GetHumanoid(LocalPlayer)
+    if hum then
+        hum.Health = 0
+        return true, "Character reset"
+    end
+    return false, "Humanoid missing"
+end
+
+function Controllers:SaveCurrentPosition()
+    local root = Utility:GetRoot(LocalPlayer)
+    if not root then return false, "Character root missing" end
+    self.SavedPosition = root.CFrame
+    return true, "Saved position"
+end
+
+function Controllers:LoadSavedPosition()
+    local root = Utility:GetRoot(LocalPlayer)
+    if not root then return false, "Character root missing" end
+    if not self.SavedPosition then return false, "No saved position" end
+    self.PreviousPosition = root.CFrame
+    root.CFrame = self.SavedPosition + Vector3.new(0, 2, 0)
+    return true, "Loaded saved position"
+end
+
+function Controllers:TeleportToCFrame(cf, labelText)
+    local root = Utility:GetRoot(LocalPlayer)
+    if not root or typeof(cf) ~= "CFrame" then return false, "Cannot teleport" end
+    self.PreviousPosition = root.CFrame
+    root.CFrame = cf + Vector3.new(0, 3, 0)
+    table.insert(self.TeleportHistory, 1, string.format("[%s] %s", os.date("%H:%M:%S"), tostring(labelText or "Point")))
+    if #self.TeleportHistory > 25 then table.remove(self.TeleportHistory) end
+    return true, "Teleported to " .. tostring(labelText or "Point")
+end
+
+function Controllers:ReturnToPreviousPosition()
+    if not self.PreviousPosition then return false, "No previous position" end
+    local root = Utility:GetRoot(LocalPlayer)
+    if not root then return false, "Character root missing" end
+    local prev = self.PreviousPosition
+    self.PreviousPosition = root.CFrame
+    root.CFrame = prev + Vector3.new(0, 2, 0)
+    return true, "Returned to previous position"
+end
+
+function Controllers:TeleportToCamp()
+    self:ScanWorld(true)
+    if self.ScanCache.Camp and self.ScanCache.Camp.Position then
+        return self:TeleportToCFrame(CFrame.new(self.ScanCache.Camp.Position), self.ScanCache.Camp.Name)
+    end
+    if self.SavedWaypoints[1] then
+        return self:TeleportToCFrame(CFrame.new(self.SavedWaypoints[1].Pos), self.SavedWaypoints[1].Name)
+    end
+    return false, "Campfire not found"
+end
+
+function Controllers:TeleportToPlayer(targetPlr)
+    if not targetPlr or targetPlr == LocalPlayer then return false, "No other player" end
+    local r = Utility:GetRoot(targetPlr)
+    if not r then return false, "Target character missing" end
+    return self:TeleportToCFrame(r.CFrame, targetPlr.Name)
+end
+
+Controllers.NightVisionCC = nil
+function Controllers:ApplyVisualSettings()
+    local s = Config.State
+    pcall(function()
+        if s.FullBright then
+            Lighting.Brightness = math.max(3, tonumber(s.Brightness) or 2)
+            Lighting.ClockTime = 14
+            Lighting.GlobalShadows = false
+            Lighting.Ambient = Color3.fromRGB(220, 220, 220)
+            Lighting.OutdoorAmbient = Color3.fromRGB(220, 220, 220)
+        else
+            Lighting.Brightness = tonumber(s.Brightness) or 2
+            Lighting.GlobalShadows = not s.DisableShadows
+            Lighting.Ambient = self.OrigLighting.Ambient
+            Lighting.OutdoorAmbient = self.OrigLighting.OutdoorAmbient
+        end
+
+        if s.NightVision then
+            if not self.NightVisionCC or not self.NightVisionCC.Parent then
+                local cc = Instance.new("ColorCorrectionEffect")
+                cc.Name = "VortexNightVision"
+                cc.TintColor = Color3.fromRGB(165, 255, 185)
+                cc.Contrast = 0.25
+                cc.Brightness = 0.12
+                cc.Parent = Lighting
+                self.NightVisionCC = cc
+            end
+            Lighting.ClockTime = 14
+        elseif self.NightVisionCC then
+            self.NightVisionCC:Destroy()
+            self.NightVisionCC = nil
+        end
+
+        if s.RemoveFog then
+            Lighting.FogEnd = 1e6
+            Lighting.FogStart = 1e5
+        else
+            Lighting.FogEnd = self.OrigLighting.FogEnd
+            Lighting.FogStart = self.OrigLighting.FogStart
+        end
+
+        local cam = Workspace.CurrentCamera
+        if cam then
+            cam.FieldOfView = math.clamp(tonumber(s.CameraFOV) or 70, 35, 120)
+        end
+
+        if s.DisableParticles then
+            for _, d in ipairs(Workspace:GetDescendants()) do
+                if d:IsA("ParticleEmitter") or d:IsA("Trail") or d:IsA("Fire") or d:IsA("Smoke") then
+                    d.Enabled = false
+                end
+            end
+        end
+    end)
+end
+
+function Controllers:ApplyGraphicsPreset(mode)
+    if mode == "Low" then
+        Config.State.DisableShadows = true
+        Config.State.DisableParticles = true
+        Config.State.ESP_Tracer = false
+        pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
+        self:ApplyVisualSettings()
+        return true, "Low Graphics applied"
+    elseif mode == "High" then
+        Config.State.DisableShadows = false
+        Config.State.DisableParticles = false
+        pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Automatic end)
+        self:ApplyVisualSettings()
+        return true, "Auto/High Graphics applied"
+    end
+    return false, "Invalid mode"
+end
+
+Controllers.ESPFolder = nil
+Controllers.ESPObjects = {}
+
+function Controllers:EnsureESPFolder()
+    if self.ESPFolder and self.ESPFolder.Parent then return self.ESPFolder end
+    local parent = Utility:GetGuiParent()
+    if not parent then return nil end
+    local f = Instance.new("Folder")
+    f.Name = "VortexV5_ESP"
+    f.Parent = parent
+    self.ESPFolder = f
+    return f
+end
+
+function Controllers:ClearESP()
+    for id, entry in pairs(self.ESPObjects) do
+        if entry.Billboard then pcall(function() entry.Billboard:Destroy() end) end
+        if entry.Highlight then pcall(function() entry.Highlight:Destroy() end) end
+        if entry.Line then pcall(function() entry.Line:Remove() end) end
+        self.ESPObjects[id] = nil
+    end
+end
+
+function Controllers:UpdateESP()
+    local s = Config.State
+    local anyESP = s.ESP_Player or s.ESP_Enemy or s.ESP_Animal or s.ESP_Chest
+        or s.ESP_Item or s.ESP_Resource or s.ESP_Boss or s.ESP_Children
+        or s.EnemyESP or s.BossESP or s.ChildrenESP or s.StrongholdESP
+
+    if not anyESP then
+        self:ClearESP()
+        return
+    end
+
+    self:ScanWorld(false)
+    local folder = self:EnsureESPFolder()
+    if not folder then return end
+
+    local cam = Workspace.CurrentCamera
+    local myPos = Utility:GetPosition(LocalPlayer)
+    local espColor = Color3.fromRGB(s.ESP_Color[1] or 168, s.ESP_Color[2] or 85, s.ESP_Color[3] or 247)
+    local maxDist = tonumber(s.ESP_MaxDistance) or 450
+    local targets = {}
+
+    if s.ESP_Player then
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LocalPlayer then
+                local r = Utility:GetRoot(plr)
+                local h = Utility:GetHumanoid(plr)
+                if r then
+                    table.insert(targets, {
+                        Id = "Plr_" .. tostring(plr.UserId),
+                        Label = plr.Name,
+                        Category = "Player",
+                        Part = r,
+                        Model = plr.Character,
+                        Health = h and math.floor(h.Health) or nil,
+                        MaxHealth = h and math.floor(h.MaxHealth) or nil,
+                        Color = Color3.fromRGB(168, 85, 247),
+                    })
+                end
+            end
+        end
+    end
+
+    local function pushList(list, enabled, catName, col)
+        if not enabled then return end
+        for i, item in ipairs(list) do
+            if i > 20 then break end
+            if item.Instance and item.Instance.Parent then
+                local part = item.Instance:IsA("BasePart") and item.Instance or item.Instance:FindFirstChildWhichIsA("BasePart", true)
+                if part then
+                    local hum = item.Instance:FindFirstChildOfClass("Humanoid")
+                    table.insert(targets, {
+                        Id = catName .. "_" .. tostring(item.Instance:GetDebugId()),
+                        Label = item.Name,
+                        Category = catName,
+                        Part = part,
+                        Model = item.Instance:IsA("Model") and item.Instance or nil,
+                        Health = hum and math.floor(hum.Health) or nil,
+                        MaxHealth = hum and math.floor(hum.MaxHealth) or nil,
+                        Color = col or espColor,
+                    })
+                end
+            end
+        end
+    end
+
+    pushList(self.ScanCache.Enemies, s.ESP_Enemy or s.EnemyESP, "Enemy", Color3.fromRGB(244, 63, 94))
+    pushList(self.ScanCache.Bosses, s.ESP_Boss or s.BossESP, "Boss", Color3.fromRGB(251, 146, 60))
+    pushList(self.ScanCache.Animals, s.ESP_Animal, "Animal", Color3.fromRGB(52, 211, 153))
+    pushList(self.ScanCache.Children, s.ESP_Children or s.ChildrenESP, "Child", Color3.fromRGB(250, 204, 21))
+    pushList(self.ScanCache.Chests, s.ESP_Chest, "Chest", Color3.fromRGB(56, 189, 248))
+    pushList(self.ScanCache.Items, s.ESP_Item, "Item", Color3.fromRGB(192, 132, 252))
+    pushList(self.ScanCache.Resources, s.ESP_Resource, "Resource", Color3.fromRGB(148, 163, 184))
+    if s.StrongholdESP and self.ScanCache.Stronghold then
+        pushList({ self.ScanCache.Stronghold }, true, "Stronghold", Color3.fromRGB(217, 70, 239))
+    end
+
+    local activeIds = {}
+    for _, t in ipairs(targets) do
+        local dist = myPos and (t.Part.Position - myPos).Magnitude or 0
+        if dist <= maxDist then
+            activeIds[t.Id] = true
+            local entry = self.ESPObjects[t.Id]
+            if not entry then
+                entry = {}
+                local bb = Instance.new("BillboardGui")
+                bb.Name = "ESP_" .. t.Id
+                bb.Size = UDim2.fromOffset(165, 34)
+                bb.StudsOffset = Vector3.new(0, 2.6, 0)
+                bb.AlwaysOnTop = true
+                bb.Adornee = t.Part
+                bb.Parent = folder
+
+                local txt = Instance.new("TextLabel")
+                txt.Size = UDim2.fromScale(1, 1)
+                txt.BackgroundTransparency = 0.45
+                txt.BackgroundColor3 = Color3.fromRGB(12, 10, 20)
+                txt.TextColor3 = t.Color
+                txt.Font = Enum.Font.GothamBold
+                txt.TextSize = 11
+                txt.TextWrapped = true
+                txt.Parent = bb
+                Instance.new("UICorner", txt).CornerRadius = UDim.new(0, 6)
+
+                entry.Billboard = bb
+                entry.TextLabel = txt
+
+                if s.ESP_Highlight and t.Model then
+                    pcall(function()
+                        local hl = Instance.new("Highlight")
+                        hl.Name = "VortexHL"
+                        hl.FillColor = t.Color
+                        hl.OutlineColor = Color3.fromRGB(255, 255, 255)
+                        hl.FillTransparency = 0.72
+                        hl.OutlineTransparency = 0.2
+                        hl.Adornee = t.Model
+                        hl.Parent = folder
+                        entry.Highlight = hl
+                    end)
+                end
+
+                if s.ESP_Tracer and type(Drawing) == "table" and type(Drawing.new) == "function" then
+                    pcall(function()
+                        local l = Drawing.new("Line")
+                        l.Thickness = 1.4
+                        l.Color = t.Color
+                        l.Visible = false
+                        entry.Line = l
+                    end)
+                end
+
+                self.ESPObjects[t.Id] = entry
+            end
+
+            local parts = {}
+            if s.ESP_Name then table.insert(parts, "[" .. t.Category .. "] " .. t.Label) end
+            if s.ESP_Distance and myPos then table.insert(parts, string.format("%.0fm", dist)) end
+            if s.ESP_Health and t.Health and t.MaxHealth then
+                table.insert(parts, string.format("HP:%d/%d", t.Health, t.MaxHealth))
+            end
+            if #parts == 0 then table.insert(parts, t.Category) end
+
+            if entry.TextLabel then
+                entry.TextLabel.Text = table.concat(parts, " | ")
+                entry.TextLabel.TextColor3 = t.Color
+            end
+
+            if entry.Line and cam then
+                pcall(function()
+                    local screenPos, onScreen = cam:WorldToViewportPoint(t.Part.Position)
+                    if onScreen then
+                        local vp = cam.ViewportSize
+                        entry.Line.From = Vector2.new(vp.X / 2, vp.Y)
+                        entry.Line.To = Vector2.new(screenPos.X, screenPos.Y)
+                        entry.Line.Color = t.Color
+                        entry.Line.Visible = true
+                    else
+                        entry.Line.Visible = false
+                    end
+                end)
+            end
+        end
+    end
+
+    for id, entry in pairs(self.ESPObjects) do
+        if not activeIds[id] then
+            if entry.Billboard then pcall(function() entry.Billboard:Destroy() end) end
+            if entry.Highlight then pcall(function() entry.Highlight:Destroy() end) end
+            if entry.Line then pcall(function() entry.Line:Remove() end) end
+            self.ESPObjects[id] = nil
+        end
+    end
+end
+
+function Controllers:GetGamePhaseInfo()
+    local clock = tonumber(Lighting.ClockTime) or 12
+    local isNight = (clock >= 18.5 or clock < 6.0)
+    local dayNum = math.max(1, math.floor((tonumber(Workspace.DistributedGameTime) or 0) / 120) + 1)
+    local biome = "Forest Outskirts"
+    local pos = Utility:GetPosition(LocalPlayer)
+    if pos then
+        if self.ScanCache.Camp and (pos - self.ScanCache.Camp.Position).Magnitude < 65 then
+            biome = "Campfire Clearing"
+        elseif self.ScanCache.Stronghold and (pos - self.ScanCache.Stronghold.Position).Magnitude < 120 then
+            biome = "Stronghold Zone"
+        elseif pos.Magnitude > 260 then
+            biome = "Deep Wilderness"
+        end
+    end
+    return {
+        Day = dayNum,
+        Phase = isNight and "Night" or "Day",
+        IsNight = isNight,
+        Biome = biome,
+        ClockTime = clock,
+    }
+end
+
+-- ============================================================================
+-- 5. UI THEME & SAFE MOUNTING
+-- ============================================================================
+local guiParent = Utility:GetGuiParent()
+if not guiParent then
+    warn("[VORTEX HUB V5] Could not find valid GUI parent.")
+    return
+end
+
+for _, child in ipairs(guiParent:GetChildren()) do
+    if child.Name == "VortexHubV5_Main" or child.Name == "VortexHubV5_Loader" or child.Name == "VortexV5_ESP" then
+        pcall(function() child:Destroy() end)
+    end
+end
+
+local UI = {}
+UI.ThemedFrames = {}
+UI.ThemedAccents = {}
+UI.ThemedTexts = {}
+UI.ThemedSubs = {}
+UI.ThemedBorders = {}
+UI.AllSearchableItems = {}
+
+function UI:GetCurrentTheme()
+    local s = Config.State
+    local base = Config.Themes[s.ThemeName] or Config.Themes.PurpleNeon
+    local copy = table.clone(base)
+    if s.UseCustomAccent and type(s.CustomAccent) == "table" and #s.CustomAccent >= 3 then
+        copy.Accent = Color3.fromRGB(s.CustomAccent[1] or 168, s.CustomAccent[2] or 85, s.CustomAccent[3] or 247)
+        copy.Border = copy.Accent
+    end
+    return copy
+end
+
+function UI:GetFont()
+    local fonts = {
+        Enum.Font.GothamBold,
+        Enum.Font.GothamBlack,
+        Enum.Font.RobotoMono,
+        Enum.Font.SourceSansBold,
+    }
+    return fonts[tonumber(Config.State.FontIndex) or 1] or Enum.Font.GothamBold
+end
+
+function UI:Tween(obj, props, duration)
+    if not obj or not obj.Parent then return end
+    local d = Config.State.AnimationsEnabled and (duration or 0.18) or 0.01
+    local ok, tw = pcall(function()
+        return TweenService:Create(obj, TweenInfo.new(d, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), props)
+    end)
+    if ok and tw then tw:Play() end
+end
+
+function UI:ApplyTheme()
+    local th = self:GetCurrentTheme()
+    local trans = math.clamp(tonumber(Config.State.UITransparency) or 0.08, 0, 0.65)
+    local font = self:GetFont()
+
+    for _, item in ipairs(self.ThemedFrames) do
+        if item.Obj and item.Obj.Parent then
+            local role = item.Role
+            local col = (role == "Main" and th.BgMain)
+                or (role == "Panel" and th.BgPanel)
+                or (role == "Top" and th.BgTop)
+                or th.BgCard
+            item.Obj.BackgroundColor3 = col
+            if item.RespectTrans then
+                item.Obj.BackgroundTransparency = math.clamp((item.BaseTrans or 0) + trans * 0.45, 0, 0.85)
+            end
+        end
+    end
+
+    for _, obj in ipairs(self.ThemedAccents) do
+        if obj and obj.Parent then
+            if obj:IsA("TextButton") or obj:IsA("Frame") then
+                obj.BackgroundColor3 = th.Accent
+            elseif obj:IsA("TextLabel") then
+                obj.TextColor3 = th.Accent
+            end
+        end
+    end
+
+    for _, obj in ipairs(self.ThemedTexts) do
+        if obj and obj.Parent and (obj:IsA("TextLabel") or obj:IsA("TextButton")) then
+            obj.TextColor3 = th.Text
+            obj.Font = font
+        end
+    end
+
+    for _, obj in ipairs(self.ThemedSubs) do
+        if obj and obj.Parent and (obj:IsA("TextLabel") or obj:IsA("TextButton")) then
+            obj.TextColor3 = th.SubText
+        end
+    end
+
+    for _, st in ipairs(self.ThemedBorders) do
+        if st and st.Parent and st:IsA("UIStroke") then
+            st.Color = th.Border
+        end
+    end
+end
+
+-- Fast non-blocking splash toast that never blocks the hub from opening
+do
+    local thSplash = UI:GetCurrentTheme()
+    local splash = Instance.new("ScreenGui")
+    splash.Name = "VortexHubV5_Loader"
+    splash.IgnoreGuiInset = true
+    splash.ResetOnSpawn = false
+    splash.DisplayOrder = 100001
+    splash.Parent = guiParent
+
+    local pill = Instance.new("Frame")
+    pill.Size = UDim2.fromOffset(300, 44)
+    pill.Position = UDim2.new(0.5, -150, 0, 14)
+    pill.BackgroundColor3 = thSplash.BgPanel
+    pill.BorderSizePixel = 0
+    pill.Parent = splash
+    Instance.new("UICorner", pill).CornerRadius = UDim.new(1, 0)
+    local pStroke = Instance.new("UIStroke")
+    pStroke.Color = thSplash.Accent
+    pStroke.Thickness = 1.6
+    pStroke.Parent = pill
+
+    local pLbl = Instance.new("TextLabel")
+    pLbl.Size = UDim2.fromScale(1, 1)
+    pLbl.BackgroundTransparency = 1
+    pLbl.Font = Enum.Font.GothamBlack
+    pLbl.TextSize = 12
+    pLbl.TextColor3 = thSplash.Text
+    pLbl.Text = "VORTEX HUB V5 // GODLIKE LOADING..."
+    pLbl.Parent = pill
+
+    task.delay(0.45, function()
+        if splash and splash.Parent then
+            pcall(function() splash:Destroy() end)
+        end
+    end)
+end
+
+if not isAlive() then return end
+
+-- ============================================================================
+-- 6. MAIN UI CONSTRUCTION (ALL 20 CATEGORIES + FULL-SCREEN BG 96177671243782)
+-- ============================================================================
+local th = UI:GetCurrentTheme()
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "VortexHubV5_Main"
+screenGui.IgnoreGuiInset = true
+screenGui.ResetOnSpawn = false
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+screenGui.DisplayOrder = 99999
+screenGui.Parent = guiParent
+
+local notifHolder = Instance.new("Frame")
+notifHolder.Name = "Notifications"
+notifHolder.Size = UDim2.fromOffset(280, 190)
+notifHolder.Position = UDim2.new(1, -294, 0, 14)
+notifHolder.BackgroundTransparency = 1
+notifHolder.Parent = screenGui
+
+local notifLayout = Instance.new("UIListLayout")
+notifLayout.Padding = UDim.new(0, 6)
+notifLayout.VerticalAlignment = Enum.VerticalAlignment.Top
+notifLayout.Parent = notifHolder
+
+local function notify(titleText, bodyText, tag)
+    if not isAlive() or not screenGui.Parent then return end
+    tag = tag or "INFO"
+    local entry = string.format("[%s] %s: %s", os.date("%H:%M:%S"), tostring(titleText), tostring(bodyText))
+    table.insert(Config.Notifications, 1, entry)
+    if #Config.Notifications > 60 then table.remove(Config.Notifications) end
+    Config:PushLog(titleText, bodyText, tag)
+
+    if not Config.State.AutoNotification and tag == "INFO" then return end
+    if not notifHolder.Parent then return end
+
+    local curTh = UI:GetCurrentTheme()
+    local card = Instance.new("Frame")
+    card.Size = UDim2.new(1, 0, 0, 48)
+    card.BackgroundColor3 = curTh.BgPanel
+    card.BorderSizePixel = 0
+    card.Parent = notifHolder
+    Instance.new("UICorner", card).CornerRadius = UDim.new(0, 8)
+    local st = Instance.new("UIStroke")
+    st.Color = curTh.Accent
+    st.Thickness = 1.2
+    st.Parent = card
+
+    local tLbl = Instance.new("TextLabel")
+    tLbl.Size = UDim2.new(1, -14, 0, 16)
+    tLbl.Position = UDim2.fromOffset(8, 4)
+    tLbl.BackgroundTransparency = 1
+    tLbl.Font = Enum.Font.GothamBold
+    tLbl.TextSize = 11
+    tLbl.TextColor3 = curTh.Accent2
+    tLbl.TextXAlignment = Enum.TextXAlignment.Left
+    tLbl.Text = tostring(titleText) .. " [" .. tostring(tag) .. "]"
+    tLbl.Parent = card
+
+    local bLbl = Instance.new("TextLabel")
+    bLbl.Size = UDim2.new(1, -14, 0, 20)
+    bLbl.Position = UDim2.fromOffset(8, 22)
+    bLbl.BackgroundTransparency = 1
+    bLbl.Font = Enum.Font.Gotham
+    bLbl.TextSize = 10
+    bLbl.TextColor3 = curTh.Text
+    bLbl.TextXAlignment = Enum.TextXAlignment.Left
+    bLbl.TextTruncate = Enum.TextTruncate.AtEnd
+    bLbl.Text = tostring(bodyText)
+    bLbl.Parent = card
+
+    task.delay(2.8, function()
+        if card and card.Parent then
+            pcall(function() card:Destroy() end)
+        end
+    end)
+end
+
+local floatBtn = Instance.new("TextButton")
+floatBtn.Name = "VortexFloatingToggle"
+floatBtn.Size = UDim2.fromOffset(48, 48)
+floatBtn.Position = UDim2.new(0, 14, 0.5, -24)
+floatBtn.BackgroundColor3 = th.BgPanel
+floatBtn.TextColor3 = th.Accent2
+floatBtn.Font = Enum.Font.GothamBlack
+floatBtn.TextSize = 14
+floatBtn.Text = "V5"
+floatBtn.BorderSizePixel = 0
+floatBtn.Parent = screenGui
+Instance.new("UICorner", floatBtn).CornerRadius = UDim.new(1, 0)
+local floatStroke = Instance.new("UIStroke")
+floatStroke.Color = th.Accent
+floatStroke.Thickness = 2
+floatStroke.Parent = floatBtn
+table.insert(UI.ThemedBorders, floatStroke)
+table.insert(UI.ThemedFrames, { Obj = floatBtn, Role = "Panel", RespectTrans = false })
+
+local mainWin = Instance.new("Frame")
+mainWin.Name = "MainWindow"
+mainWin.Size = UDim2.fromOffset(780, 480)
+mainWin.Position = UDim2.fromScale(0.5, 0.5)
+mainWin.AnchorPoint = Vector2.new(0.5, 0.5)
+mainWin.BackgroundColor3 = th.BgMain
+mainWin.BackgroundTransparency = 0.25
+mainWin.BorderSizePixel = 0
+mainWin.ClipsDescendants = true
+mainWin.Visible = true
+mainWin.Parent = screenGui
+Instance.new("UICorner", mainWin).CornerRadius = UDim.new(0, 14)
+local mainStroke = Instance.new("UIStroke")
+mainStroke.Color = th.Border
+mainStroke.Thickness = 1.6
+mainStroke.Parent = mainWin
+table.insert(UI.ThemedBorders, mainStroke)
+table.insert(UI.ThemedFrames, { Obj = mainWin, Role = "Main", RespectTrans = true, BaseTrans = 0.25 })
+
+-- Full-Screen Menu Background (96177671243782)
+local fullBgImage = Instance.new("ImageLabel")
+fullBgImage.Name = "FullScreenMenuBackground"
+fullBgImage.Size = UDim2.fromScale(1, 1)
+fullBgImage.Position = UDim2.fromScale(0, 0)
+fullBgImage.BackgroundTransparency = 1
+fullBgImage.Image = MENU_BG_ASSET_ID
+fullBgImage.ScaleType = Enum.ScaleType.Crop
+fullBgImage.ImageTransparency = 0.12
+fullBgImage.ZIndex = 0
+fullBgImage.Parent = mainWin
+
+local fullBgScrim = Instance.new("Frame")
+fullBgScrim.Name = "FullScreenMenuScrim"
+fullBgScrim.Size = UDim2.fromScale(1, 1)
+fullBgScrim.Position = UDim2.fromScale(0, 0)
+fullBgScrim.BackgroundColor3 = Color3.fromRGB(8, 6, 14)
+fullBgScrim.BackgroundTransparency = 0.38
+fullBgScrim.BorderSizePixel = 0
+fullBgScrim.ZIndex = 0
+fullBgScrim.Parent = mainWin
+
+local mainScale = Instance.new("UIScale")
+mainScale.Scale = 1
+mainScale.Parent = mainWin
+
+local function refreshResponsiveScale()
+    if not mainWin or not mainWin.Parent then return end
+    local cam = Workspace.CurrentCamera
+    local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+    local fitX = (vp.X - 20) / 780
+    local fitY = (vp.Y - 20) / 480
+    local autoFit = math.clamp(math.min(fitX, fitY, 1), 0.45, 1.15)
+    local userMult = math.clamp(tonumber(Config.State.UIScale) or 1, 0.7, 1.25)
+    mainScale.Scale = autoFit * userMult
+end
+refreshResponsiveScale()
+
+if Workspace.CurrentCamera then
+    Utility:TrackConnection(Workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(refreshResponsiveScale))
+end
+Utility:TrackConnection(Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+    refreshResponsiveScale()
+    if Workspace.CurrentCamera then
+        Utility:TrackConnection(Workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(refreshResponsiveScale))
+    end
+end))
+
+local topBar = Instance.new("Frame")
+topBar.Name = "TopBar"
+topBar.Size = UDim2.new(1, 0, 0, 46)
+topBar.BackgroundColor3 = th.BgTop
+topBar.BackgroundTransparency = 0.25
+topBar.BorderSizePixel = 0
+topBar.ZIndex = 2
+topBar.Parent = mainWin
+table.insert(UI.ThemedFrames, { Obj = topBar, Role = "Top", RespectTrans = false })
+
+local brandLbl = Instance.new("TextLabel")
+brandLbl.Size = UDim2.new(0, 220, 1, 0)
+brandLbl.Position = UDim2.fromOffset(12, 0)
+brandLbl.BackgroundTransparency = 1
+brandLbl.Font = Enum.Font.GothamBlack
+brandLbl.TextSize = 14
+brandLbl.TextColor3 = th.Text
+brandLbl.TextXAlignment = Enum.TextXAlignment.Left
+brandLbl.Text = "VORTEX HUB V5 • GODLIKE"
+brandLbl.ZIndex = 3
+brandLbl.Parent = topBar
+table.insert(UI.ThemedTexts, brandLbl)
+
+local searchBox = Instance.new("TextBox")
+searchBox.Name = "QuickSearch"
+searchBox.Size = UDim2.new(0, 220, 0, 28)
+searchBox.Position = UDim2.new(0.5, -80, 0.5, -14)
+searchBox.BackgroundColor3 = th.BgCard
+searchBox.BackgroundTransparency = 0.2
+searchBox.BorderSizePixel = 0
+searchBox.Font = Enum.Font.Gotham
+searchBox.TextSize = 11
+searchBox.TextColor3 = th.Text
+searchBox.PlaceholderText = "Search features (20 tabs)..."
+searchBox.PlaceholderColor3 = th.SubText
+searchBox.Text = ""
+searchBox.ClearTextOnFocus = false
+searchBox.ZIndex = 3
+searchBox.Parent = topBar
+Instance.new("UICorner", searchBox).CornerRadius = UDim.new(0, 8)
+local searchStroke = Instance.new("UIStroke")
+searchStroke.Color = th.Border
+searchStroke.Thickness = 1
+searchStroke.Transparency = 0.5
+searchStroke.Parent = searchBox
+table.insert(UI.ThemedBorders, searchStroke)
+table.insert(UI.ThemedFrames, { Obj = searchBox, Role = "Card", RespectTrans = false })
+
+local minBtn = Instance.new("TextButton")
+minBtn.Name = "MinimizeBtn"
+minBtn.Size = UDim2.fromOffset(28, 28)
+minBtn.Position = UDim2.new(1, -70, 0.5, -14)
+minBtn.BackgroundColor3 = th.BgCard
+minBtn.BackgroundTransparency = 0.2
+minBtn.Font = Enum.Font.GothamBold
+minBtn.TextSize = 15
+minBtn.TextColor3 = th.Text
+minBtn.Text = "-"
+minBtn.BorderSizePixel = 0
+minBtn.ZIndex = 3
+minBtn.Parent = topBar
+Instance.new("UICorner", minBtn).CornerRadius = UDim.new(0, 8)
+table.insert(UI.ThemedFrames, { Obj = minBtn, Role = "Card", RespectTrans = false })
+table.insert(UI.ThemedTexts, minBtn)
+
+local closeBtn = Instance.new("TextButton")
+closeBtn.Name = "CloseBtn"
+closeBtn.Size = UDim2.fromOffset(28, 28)
+closeBtn.Position = UDim2.new(1, -36, 0.5, -14)
+closeBtn.BackgroundColor3 = Color3.fromRGB(160, 32, 64)
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 14
+closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+closeBtn.Text = "X"
+closeBtn.BorderSizePixel = 0
+closeBtn.ZIndex = 3
+closeBtn.Parent = topBar
+Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 8)
+
+local function makeDraggable(dragHandle, targetFrame, onTap)
+    local dragging = false
+    local moved = false
+    local dragStart = Vector2.zero
+    local startPos = targetFrame.Position
+
+    Utility:TrackConnection(dragHandle.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            moved = false
+            dragStart = Vector2.new(input.Position.X, input.Position.Y)
+            startPos = targetFrame.Position
+        end
+    end))
+
+    Utility:TrackConnection(UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            local delta = Vector2.new(input.Position.X, input.Position.Y) - dragStart
+            if delta.Magnitude > 5 then moved = true end
+            targetFrame.Position = UDim2.new(
+                startPos.X.Scale,
+                startPos.X.Offset + delta.X,
+                startPos.Y.Scale,
+                startPos.Y.Offset + delta.Y
+            )
+        end
+    end))
+
+    Utility:TrackConnection(UserInputService.InputEnded:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+            dragging = false
+            if not moved and type(onTap) == "function" then
+                onTap()
+            end
+        end
+    end))
+end
+
+makeDraggable(topBar, mainWin, nil)
+
+local function toggleHubVisibility(forceState)
+    local nextVis = (forceState ~= nil) and forceState or (not mainWin.Visible)
+    mainWin.Visible = nextVis
+    if nextVis then
+        refreshResponsiveScale()
+        UI:ApplyTheme()
+    end
+end
+
+makeDraggable(floatBtn, floatBtn, function() toggleHubVisibility() end)
+minBtn.MouseButton1Click:Connect(function() toggleHubVisibility(false) end)
+closeBtn.MouseButton1Click:Connect(function()
+    toggleHubVisibility(false)
+    notify("VORTEX HUB V5", "Minimized to V5 button. Use Settings > Close Hub to unload.", "INFO")
+end)
+
+local sidebar = Instance.new("ScrollingFrame")
+sidebar.Name = "Sidebar"
+sidebar.Size = UDim2.new(0, 185, 1, -46)
+sidebar.Position = UDim2.fromOffset(0, 46)
+sidebar.BackgroundColor3 = th.BgPanel
+sidebar.BackgroundTransparency = 0.32
+sidebar.BorderSizePixel = 0
+sidebar.ScrollBarThickness = 3
+sidebar.CanvasSize = UDim2.new(0, 0, 0, 0)
+sidebar.AutomaticCanvasSize = Enum.AutomaticSize.Y
+sidebar.ZIndex = 2
+sidebar.Parent = mainWin
+table.insert(UI.ThemedFrames, { Obj = sidebar, Role = "Panel", RespectTrans = false })
+
+local sideLayout = Instance.new("UIListLayout")
+sideLayout.Padding = UDim.new(0, 4)
+sideLayout.SortOrder = Enum.SortOrder.LayoutOrder
+sideLayout.Parent = sidebar
+
+local sidePad = Instance.new("UIPadding")
+sidePad.PaddingTop = UDim.new(0, 8)
+sidePad.PaddingBottom = UDim.new(0, 12)
+sidePad.PaddingLeft = UDim.new(0, 8)
+sidePad.PaddingRight = UDim.new(0, 8)
+sidePad.Parent = sidebar
+
+local contentArea = Instance.new("Frame")
+contentArea.Name = "ContentArea"
+contentArea.Size = UDim2.new(1, -185, 1, -46)
+contentArea.Position = UDim2.fromOffset(185, 46)
+contentArea.BackgroundTransparency = 1
+contentArea.BorderSizePixel = 0
+contentArea.ZIndex = 2
+contentArea.Parent = mainWin
+
+local searchPage = Instance.new("ScrollingFrame")
+searchPage.Name = "SearchPage"
+searchPage.Size = UDim2.fromScale(1, 1)
+searchPage.BackgroundTransparency = 1
+searchPage.ScrollBarThickness = 4
+searchPage.CanvasSize = UDim2.new(0, 0, 0, 0)
+searchPage.AutomaticCanvasSize = Enum.AutomaticSize.Y
+searchPage.Visible = false
+searchPage.ZIndex = 3
+searchPage.Parent = contentArea
+Instance.new("UIListLayout", searchPage).Padding = UDim.new(0, 6)
+local sPad = Instance.new("UIPadding")
+sPad.PaddingTop = UDim.new(0, 10)
+sPad.PaddingBottom = UDim.new(0, 14)
+sPad.PaddingLeft = UDim.new(0, 12)
+sPad.PaddingRight = UDim.new(0, 12)
+sPad.Parent = searchPage
+
+local Tabs = {}
+local ActiveTabName = nil
+
+local function createCategoryTab(orderIdx, catName, iconText)
+    local btn = Instance.new("TextButton")
+    btn.Name = "Tab_" .. catName
+    btn.LayoutOrder = orderIdx
+    btn.Size = UDim2.new(1, 0, 0, 31)
+    btn.BackgroundColor3 = th.BgCard
+    btn.BackgroundTransparency = 1
+    btn.BorderSizePixel = 0
+    btn.Font = Enum.Font.GothamBold
+    btn.TextSize = 11
+    btn.TextColor3 = th.SubText
+    btn.TextXAlignment = Enum.TextXAlignment.Left
+    btn.Text = string.format("  %s  %s", iconText, catName)
+    btn.ZIndex = 3
+    btn.Parent = sidebar
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
+
+    local page = Instance.new("ScrollingFrame")
+    page.Name = "Page_" .. catName
+    page.Size = UDim2.fromScale(1, 1)
+    page.BackgroundTransparency = 1
+    page.BorderSizePixel = 0
+    page.ScrollBarThickness = 4
+    page.CanvasSize = UDim2.new(0, 0, 0, 0)
+    page.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    page.Visible = false
+    page.ZIndex = 3
+    page.Parent = contentArea
+
+    local lay = Instance.new("UIListLayout")
+    lay.Padding = UDim.new(0, 6)
+    lay.SortOrder = Enum.SortOrder.LayoutOrder
+    lay.Parent = page
+
+    local pad = Instance.new("UIPadding")
+    pad.PaddingTop = UDim.new(0, 10)
+    pad.PaddingBottom = UDim.new(0, 16)
+    pad.PaddingLeft = UDim.new(0, 12)
+    pad.PaddingRight = UDim.new(0, 12)
+    pad.Parent = page
+
+    local function selectTab()
+        searchPage.Visible = false
+        for _, t in pairs(Tabs) do
+            t.Page.Visible = false
+            t.Btn.BackgroundTransparency = 1
+            t.Btn.TextColor3 = UI:GetCurrentTheme().SubText
+        end
+        page.Visible = true
+        btn.BackgroundTransparency = 0
+        btn.BackgroundColor3 = UI:GetCurrentTheme().Accent
+        btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        ActiveTabName = catName
+    end
+
+    btn.MouseButton1Click:Connect(selectTab)
+    Tabs[catName] = { Button = btn, Page = page, Select = selectTab }
+    if not ActiveTabName then selectTab() end
+    return page
+end
+
+local function registerSearchable(catName, titleText, statusTag)
+    table.insert(UI.AllSearchableItems, {
+        Category = catName,
+        Title = titleText,
+        Status = statusTag,
+    })
+end
+
+local function addSectionHeader(page, titleText, badgeText)
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, 0, 0, 22)
+    row.BackgroundTransparency = 1
+    row.ZIndex = 3
+    row.Parent = page
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(0.72, 0, 1, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.Font = Enum.Font.GothamBlack
+    lbl.TextSize = 11
+    lbl.TextColor3 = UI:GetCurrentTheme().Accent2
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.Text = string.upper(titleText)
+    lbl.ZIndex = 4
+    lbl.Parent = row
+    table.insert(UI.ThemedAccents, lbl)
+
+    if badgeText then
+        local b = Instance.new("TextLabel")
+        b.Size = UDim2.new(0.28, 0, 1, 0)
+        b.Position = UDim2.fromScale(0.72, 0)
+        b.BackgroundTransparency = 1
+        b.Font = Enum.Font.GothamBold
+        b.TextSize = 10
+        b.TextColor3 = UI:GetCurrentTheme().SubText
+        b.TextXAlignment = Enum.TextXAlignment.Right
+        b.Text = badgeText
+        b.ZIndex = 4
+        b.Parent = row
+        table.insert(UI.ThemedSubs, b)
+    end
+end
+
+local function addInfoCard(page, catName, titleText, initialValue, statusTag)
+    statusTag = statusTag or "UI-PANEL"
+    local thCur = UI:GetCurrentTheme()
+    local card = Instance.new("Frame")
+    card.Size = UDim2.new(1, 0, 0, 38)
+    card.BackgroundColor3 = thCur.BgCard
+    card.BackgroundTransparency = 0.22
+    card.BorderSizePixel = 0
+    card.ZIndex = 3
+    card.Parent = page
+    Instance.new("UICorner", card).CornerRadius = UDim.new(0, 8)
+    local st = Instance.new("UIStroke")
+    st.Color = thCur.Border; st.Thickness = 0.8; st.Transparency = 0.55; st.Parent = card
+    table.insert(UI.ThemedBorders, st)
+    table.insert(UI.ThemedFrames, { Obj = card, Role = "Card", RespectTrans = false })
+
+    local kLbl = Instance.new("TextLabel")
+    kLbl.Size = UDim2.new(0.44, -10, 1, 0)
+    kLbl.Position = UDim2.fromOffset(10, 0)
+    kLbl.BackgroundTransparency = 1
+    kLbl.Font = Enum.Font.GothamBold
+    kLbl.TextSize = 11
+    kLbl.TextColor3 = thCur.SubText
+    kLbl.TextXAlignment = Enum.TextXAlignment.Left
+    kLbl.TextTruncate = Enum.TextTruncate.AtEnd
+    kLbl.Text = string.format("%s [%s]", titleText, statusTag)
+    kLbl.ZIndex = 4
+    kLbl.Parent = card
+    table.insert(UI.ThemedSubs, kLbl)
+
+    local vLbl = Instance.new("TextLabel")
+    vLbl.Size = UDim2.new(0.56, -12, 1, 0)
+    vLbl.Position = UDim2.new(0.44, 0, 0, 0)
+    vLbl.BackgroundTransparency = 1
+    vLbl.Font = Enum.Font.GothamBold
+    vLbl.TextSize = 11
+    vLbl.TextColor3 = thCur.Text
+    vLbl.TextXAlignment = Enum.TextXAlignment.Right
+    vLbl.TextTruncate = Enum.TextTruncate.AtEnd
+    vLbl.Text = tostring(initialValue or "-")
+    vLbl.ZIndex = 4
+    vLbl.Parent = card
+    table.insert(UI.ThemedTexts, vLbl)
+
+    registerSearchable(catName, titleText, statusTag)
+    return vLbl
+end
+
+local function addToggleCard(page, catName, titleText, stateKey, statusTag, onChanged)
+    statusTag = statusTag or "REAL"
+    local thCur = UI:GetCurrentTheme()
+    local isFav = Config.Favorites[stateKey] == true
+
+    local card = Instance.new("Frame")
+    card.Size = UDim2.new(1, 0, 0, 38)
+    card.BackgroundColor3 = thCur.BgCard
+    card.BackgroundTransparency = 0.22
+    card.BorderSizePixel = 0
+    card.ZIndex = 3
+    card.Parent = page
+    Instance.new("UICorner", card).CornerRadius = UDim.new(0, 8)
+    local st = Instance.new("UIStroke")
+    st.Color = thCur.Border; st.Thickness = 0.8; st.Transparency = 0.55; st.Parent = card
+    table.insert(UI.ThemedBorders, st)
+    table.insert(UI.ThemedFrames, { Obj = card, Role = "Card", RespectTrans = false })
+
+    local favBtn = Instance.new("TextButton")
+    favBtn.Size = UDim2.fromOffset(22, 22)
+    favBtn.Position = UDim2.new(0, 8, 0.5, -11)
+    favBtn.BackgroundTransparency = 1
+    favBtn.Font = Enum.Font.GothamBold
+    favBtn.TextSize = 13
+    favBtn.TextColor3 = isFav and Color3.fromRGB(250, 204, 21) or thCur.SubText
+    favBtn.Text = isFav and "★" or "☆"
+    favBtn.ZIndex = 4
+    favBtn.Parent = card
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -94, 1, 0)
+    lbl.Position = UDim2.fromOffset(32, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.Font = Enum.Font.GothamBold
+    lbl.TextSize = 11
+    lbl.TextColor3 = thCur.Text
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.TextTruncate = Enum.TextTruncate.AtEnd
+    lbl.Text = string.format("%s [%s]", titleText, statusTag)
+    lbl.ZIndex = 4
+    lbl.Parent = card
+    table.insert(UI.ThemedTexts, lbl)
+
+    local sw = Instance.new("TextButton")
+    sw.Size = UDim2.fromOffset(44, 22)
+    sw.Position = UDim2.new(1, -54, 0.5, -11)
+    sw.BackgroundColor3 = Config.State[stateKey] and thCur.Accent or Color3.fromRGB(48, 42, 66)
+    sw.BorderSizePixel = 0
+    sw.Font = Enum.Font.GothamBold
+    sw.TextSize = 10
+    sw.TextColor3 = Color3.fromRGB(255, 255, 255)
+    sw.Text = Config.State[stateKey] and "ON" or "OFF"
+    sw.ZIndex = 4
+    sw.Parent = card
+    Instance.new("UICorner", sw).CornerRadius = UDim.new(1, 0)
+
+    favBtn.MouseButton1Click:Connect(function()
+        Config.Favorites[stateKey] = not (Config.Favorites[stateKey] == true)
+        local f = Config.Favorites[stateKey]
+        favBtn.Text = f and "★" or "☆"
+        favBtn.TextColor3 = f and Color3.fromRGB(250, 204, 21) or UI:GetCurrentTheme().SubText
+        notify("Favorites", titleText .. (f and " starred" or " unstarred"), "INFO")
+    end)
+
+    sw.MouseButton1Click:Connect(function()
+        Config.State[stateKey] = not (Config.State[stateKey] == true)
+        local on = Config.State[stateKey]
+        sw.Text = on and "ON" or "OFF"
+        UI:Tween(sw, { BackgroundColor3 = on and UI:GetCurrentTheme().Accent or Color3.fromRGB(48, 42, 66) }, 0.15)
+        if Config.State.AutoSaveConfig then pcall(function() Config:SaveToFile() end) end
+        if type(onChanged) == "function" then
+            local ok, err = pcall(onChanged, on)
+            if not ok then notify("Error", tostring(err), "ERR") end
+        end
+    end)
+
+    registerSearchable(catName, titleText, statusTag)
+end
+
+local function addSliderCard(page, catName, titleText, stateKey, minVal, maxVal, statusTag, onChanged)
+    statusTag = statusTag or "REAL"
+    local thCur = UI:GetCurrentTheme()
+    local card = Instance.new("Frame")
+    card.Size = UDim2.new(1, 0, 0, 48)
+    card.BackgroundColor3 = thCur.BgCard
+    card.BackgroundTransparency = 0.22
+    card.BorderSizePixel = 0
+    card.ZIndex = 3
+    card.Parent = page
+    Instance.new("UICorner", card).CornerRadius = UDim.new(0, 8)
+    local st = Instance.new("UIStroke")
+    st.Color = thCur.Border; st.Thickness = 0.8; st.Transparency = 0.55; st.Parent = card
+    table.insert(UI.ThemedBorders, st)
+    table.insert(UI.ThemedFrames, { Obj = card, Role = "Card", RespectTrans = false })
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(0.72, -10, 0, 18)
+    lbl.Position = UDim2.fromOffset(10, 4)
+    lbl.BackgroundTransparency = 1
+    lbl.Font = Enum.Font.GothamBold
+    lbl.TextSize = 11
+    lbl.TextColor3 = thCur.Text
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.Text = string.format("%s [%s]", titleText, statusTag)
+    lbl.ZIndex = 4
+    lbl.Parent = card
+    table.insert(UI.ThemedTexts, lbl)
+
+    local valLbl = Instance.new("TextLabel")
+    valLbl.Size = UDim2.new(0.28, -10, 0, 18)
+    valLbl.Position = UDim2.new(0.72, 0, 0, 4)
+    valLbl.BackgroundTransparency = 1
+    valLbl.Font = Enum.Font.GothamBlack
+    valLbl.TextSize = 11
+    valLbl.TextColor3 = thCur.Accent2
+    valLbl.TextXAlignment = Enum.TextXAlignment.Right
+    valLbl.Text = tostring(Config.State[stateKey])
+    valLbl.ZIndex = 4
+    valLbl.Parent = card
+    table.insert(UI.ThemedAccents, valLbl)
+
+    local track = Instance.new("TextButton")
+    track.Size = UDim2.new(1, -20, 0, 9)
+    track.Position = UDim2.fromOffset(10, 29)
+    track.BackgroundColor3 = Color3.fromRGB(40, 34, 58)
+    track.BorderSizePixel = 0
+    track.Text = ""
+    track.ZIndex = 4
+    track.Parent = card
+    Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
+
+    local ratio = math.clamp(((tonumber(Config.State[stateKey]) or minVal) - minVal) / math.max(1, maxVal - minVal), 0, 1)
+    local fill = Instance.new("Frame")
+    fill.Size = UDim2.fromScale(ratio, 1)
+    fill.BackgroundColor3 = thCur.Accent
+    fill.BorderSizePixel = 0
+    fill.ZIndex = 5
+    fill.Parent = track
+    Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
+    table.insert(UI.ThemedAccents, fill)
+
+    local sliding = false
+    local function setAtX(xPos)
+        local rel = math.clamp((xPos - track.AbsolutePosition.X) / math.max(1, track.AbsoluteSize.X), 0, 1)
+        local raw = minVal + (maxVal - minVal) * rel
+        local val = (maxVal - minVal <= 5) and (math.floor(raw * 100 + 0.5) / 100) or math.floor(raw + 0.5)
+        Config.State[stateKey] = val
+        valLbl.Text = tostring(val)
+        fill.Size = UDim2.fromScale(rel, 1)
+        if type(onChanged) == "function" then pcall(onChanged, val) end
+    end
+
+    track.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            sliding = true; setAtX(input.Position.X)
+        end
+    end)
+    Utility:TrackConnection(UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then sliding = false end
+    end))
+    Utility:TrackConnection(UserInputService.InputChanged:Connect(function(input)
+        if sliding and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            setAtX(input.Position.X)
+        end
+    end))
+
+    registerSearchable(catName, titleText, statusTag)
+end
+
+local function addActionButton(page, catName, titleText, btnLabel, statusTag, onClick)
+    statusTag = statusTag or "REAL"
+    local thCur = UI:GetCurrentTheme()
+    local card = Instance.new("Frame")
+    card.Size = UDim2.new(1, 0, 0, 38)
+    card.BackgroundColor3 = thCur.BgCard
+    card.BackgroundTransparency = 0.22
+    card.BorderSizePixel = 0
+    card.ZIndex = 3
+    card.Parent = page
+    Instance.new("UICorner", card).CornerRadius = UDim.new(0, 8)
+    local st = Instance.new("UIStroke")
+    st.Color = thCur.Border; st.Thickness = 0.8; st.Transparency = 0.55; st.Parent = card
+    table.insert(UI.ThemedBorders, st)
+    table.insert(UI.ThemedFrames, { Obj = card, Role = "Card", RespectTrans = false })
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -134, 1, 0)
+    lbl.Position = UDim2.fromOffset(10, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.Font = Enum.Font.GothamBold
+    lbl.TextSize = 11
+    lbl.TextColor3 = thCur.Text
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.TextTruncate = Enum.TextTruncate.AtEnd
+    lbl.Text = string.format("%s [%s]", titleText, statusTag)
+    lbl.ZIndex = 4
+    lbl.Parent = card
+    table.insert(UI.ThemedTexts, lbl)
+
+    local act = Instance.new("TextButton")
+    act.Size = UDim2.fromOffset(114, 24)
+    act.Position = UDim2.new(1, -124, 0.5, -12)
+    act.BackgroundColor3 = thCur.Accent
+    act.BorderSizePixel = 0
+    act.Font = Enum.Font.GothamBold
+    act.TextSize = 10
+    act.TextColor3 = Color3.fromRGB(255, 255, 255)
+    act.TextTruncate = Enum.TextTruncate.AtEnd
+    act.Text = tostring(btnLabel or "RUN")
+    act.ZIndex = 4
+    act.Parent = card
+    Instance.new("UICorner", act).CornerRadius = UDim.new(0, 6)
+    table.insert(UI.ThemedAccents, act)
+
+    act.MouseButton1Click:Connect(function()
+        if type(onClick) == "function" then
+            local ok, err = pcall(onClick)
+            if not ok then notify("Error", tostring(err), "ERR") end
+        end
+    end)
+
+    registerSearchable(catName, titleText, statusTag)
+end
+
+-- ============================================================================
+-- 7. CREATE ALL 20 MAIN CATEGORIES
+-- ============================================================================
+local pDash      = createCategoryTab(1,  "Dashboard",       "📊")
+local pAutoFarm  = createCategoryTab(2,  "Auto Farm",       "🌾")
+local pResMgr    = createCategoryTab(3,  "Resource Mgr",    "📦")
+local pCombat    = createCategoryTab(4,  "Combat",          "⚔️")
+local pRescue    = createCategoryTab(5,  "Rescue Children", "🧒")
+local pStrong    = createCategoryTab(6,  "Stronghold",      "🏰")
+local pESP       = createCategoryTab(7,  "ESP System",      "👁️")
+local pTeleport  = createCategoryTab(8,  "Teleport",        "🌀")
+local pMovement  = createCategoryTab(9,  "Movement",        "⚡")
+local pPlayers   = createCategoryTab(10, "Player Mgr",      "👥")
+local pInventory = createCategoryTab(11, "Inventory",       "🎒")
+local pVisual    = createCategoryTab(12, "Visual",          "🌌")
+local pMap       = createCategoryTab(13, "Map System",      "🗺️")
+local pAnimal    = createCategoryTab(14, "Animal Tracker",  "🦌")
+local pBase      = createCategoryTab(15, "Base Manager",    "🔥")
+local pSurvival  = createCategoryTab(16, "Survival Mgr",    "❤️")
+local pPerf      = createCategoryTab(17, "Performance",     "🚀")
+local pAuto      = createCategoryTab(18, "Automation",      "🤖")
+local pCustom    = createCategoryTab(19, "Customization",   "🎨")
+local pSettings  = createCategoryTab(20, "Settings",        "⚙️")
+
+local plrName = LocalPlayer and LocalPlayer.Name or "Player"
+local plrDisp = LocalPlayer and LocalPlayer.DisplayName or "Player"
+local plrId   = LocalPlayer and tostring(LocalPlayer.UserId) or "0"
+
+-- 1. DASHBOARD
+addSectionHeader(pDash, "Player & Session Overview", "LIVE")
+addInfoCard(pDash, "Dashboard", "Player Information", plrName .. " (" .. plrId .. ")", "REAL")
+addInfoCard(pDash, "Dashboard", "Username", plrName, "REAL")
+addInfoCard(pDash, "Dashboard", "Display Name", plrDisp, "REAL")
+addInfoCard(pDash, "Dashboard", "User ID", plrId, "REAL")
+local dHealth    = addInfoCard(pDash, "Dashboard", "Current Health", "100", "REAL")
+local dMaxHealth = addInfoCard(pDash, "Dashboard", "Max Health", "100", "REAL")
+
+addSectionHeader(pDash, "World, Server & Telemetry", "LIVE")
+local dDay        = addInfoCard(pDash, "Dashboard", "Current Day", "Day 1", "GAME-HOOK")
+local dNight      = addInfoCard(pDash, "Dashboard", "Current Night", "Daytime", "GAME-HOOK")
+local dPlayersCnt = addInfoCard(pDash, "Dashboard", "Server Player Count", tostring(#Players:GetPlayers()), "REAL")
+local dJobId      = addInfoCard(pDash, "Dashboard", "Server Job ID", (game.JobId ~= "" and game.JobId or "Studio/Local"), "REAL")
+local dFPS        = addInfoCard(pDash, "Dashboard", "FPS Monitor", "60 FPS", "REAL")
+local dPing       = addInfoCard(pDash, "Dashboard", "Ping Monitor", "0 ms", "REAL")
+local dSession    = addInfoCard(pDash, "Dashboard", "Session Timer", "00:00", "REAL")
+local dGameStatus = addInfoCard(pDash, "Dashboard", "Game Status", "Active", "REAL")
+local dPos        = addInfoCard(pDash, "Dashboard", "Current Position", "0.0, 0.0, 0.0", "REAL")
+local dBiome      = addInfoCard(pDash, "Dashboard", "Current Biome", "Forest Outskirts", "GAME-HOOK")
+
+addSectionHeader(pDash, "Quick Actions & Favorites", "ACTIONS")
+addActionButton(pDash, "Dashboard", "Quick Actions: Teleport to Camp", "TP Camp", "REAL", function()
+    local ok, msg = Controllers:TeleportToCamp()
+    notify("Quick Action", msg, ok and "OK" or "WARN")
+end)
+addActionButton(pDash, "Dashboard", "Quick Actions: Rescan World", "Scan Now", "REAL", function()
+    Controllers:ScanWorld(true)
+    notify("World Scan", "World scan updated", "OK")
+end)
+local dFavs = addInfoCard(pDash, "Dashboard", "Favorite Features", "None starred yet", "UI-PANEL")
+
+-- 2. AUTO FARM
+addSectionHeader(pAutoFarm, "Automated Gathering", "GAME-HOOK")
+addToggleCard(pAutoFarm, "Auto Farm", "Auto Collect Wood", "AutoWood", "GAME-HOOK")
+addToggleCard(pAutoFarm, "Auto Farm", "Auto Collect Food", "AutoFood", "GAME-HOOK")
+addToggleCard(pAutoFarm, "Auto Farm", "Auto Collect Stone", "AutoStone", "GAME-HOOK")
+addToggleCard(pAutoFarm, "Auto Farm", "Auto Collect Scrap", "AutoScrap", "GAME-HOOK")
+addToggleCard(pAutoFarm, "Auto Farm", "Auto Collect Gems", "AutoGems", "GAME-HOOK")
+addToggleCard(pAutoFarm, "Auto Farm", "Auto Collect Fuel", "AutoFuel", "GAME-HOOK")
+addToggleCard(pAutoFarm, "Auto Farm", "Auto Collect Resources", "AutoResources", "GAME-HOOK")
+addToggleCard(pAutoFarm, "Auto Farm", "Auto Harvest", "AutoHarvest", "GAME-HOOK")
+addToggleCard(pAutoFarm, "Auto Farm", "Auto Cook", "AutoCook", "GAME-HOOK")
+addToggleCard(pAutoFarm, "Auto Farm", "Auto Farm Selected Item", "AutoSelectedItem", "GAME-HOOK")
+
+addSectionHeader(pAutoFarm, "Counters, Stats & Config", "CONFIG")
+local fResCounter = addInfoCard(pAutoFarm, "Auto Farm", "Resource Counter", "W:0 St:0 Sc:0 G:0 Fu:0", "GAME-HOOK")
+local fStats      = addInfoCard(pAutoFarm, "Auto Farm", "Farming Statistics", "Scanned: 0", "GAME-HOOK")
+addToggleCard(pAutoFarm, "Auto Farm", "Farming Notifications", "FarmNotifications", "REAL")
+addSliderCard(pAutoFarm, "Auto Farm", "Farming Configuration (Radius)", "FarmRadius", 10, 120, "REAL")
+addActionButton(pAutoFarm, "Auto Farm", "Auto Farm Selected Item: Cycle Type", "Next Type", "UI-PANEL", function()
+    local order = { "Wood", "Food", "Stone", "Scrap", "Gems", "Fuel" }
+    local idx = 1
+    for i, item in ipairs(order) do
+        if item == Config.State.SelectedFarmItem then idx = (i % #order) + 1; break end
+    end
+    Config.State.SelectedFarmItem = order[idx]
+    notify("Selected Item", Config.State.SelectedFarmItem, "INFO")
+end)
+
+-- 3. RESOURCE MANAGER
+addSectionHeader(pResMgr, "Resource Trackers", "GAME-HOOK")
+local rWood  = addInfoCard(pResMgr, "Resource Manager", "Wood Tracker", "0", "GAME-HOOK")
+local rStone = addInfoCard(pResMgr, "Resource Manager", "Stone Tracker", "0", "GAME-HOOK")
+local rScrap = addInfoCard(pResMgr, "Resource Manager", "Scrap Tracker", "0", "GAME-HOOK")
+local rGem   = addInfoCard(pResMgr, "Resource Manager", "Gem Tracker", "0", "GAME-HOOK")
+local rFood  = addInfoCard(pResMgr, "Resource Manager", "Food Tracker", "0", "GAME-HOOK")
+local rFuel  = addInfoCard(pResMgr, "Resource Manager", "Fuel Tracker", "0", "GAME-HOOK")
+
+addSectionHeader(pResMgr, "History, Stats, Alerts & Checklist", "UI-PANEL")
+local rHist  = addInfoCard(pResMgr, "Resource Manager", "Resource History", "None yet", "UI-PANEL")
+local rStats = addInfoCard(pResMgr, "Resource Manager", "Resource Statistics", "Total: 0", "GAME-HOOK")
+local rAlert = addInfoCard(pResMgr, "Resource Manager", "Resource Alerts", "Target: 50", "UI-PANEL")
+local rCheck = addInfoCard(pResMgr, "Resource Manager", "Resource Checklist", "0/4", "UI-PANEL")
+addActionButton(pResMgr, "Resource Manager", "Resource Checklist: Toggle Step", "Toggle", "UI-PANEL", function()
+    for _, step in ipairs(Controllers.ResourceChecklist) do
+        if not step.Done then step.Done = true; notify("Checklist", "Done: " .. step.Label, "OK"); return end
+    end
+    for _, step in ipairs(Controllers.ResourceChecklist) do step.Done = false end
+end)
+addActionButton(pResMgr, "Resource Manager", "Resource Target: Increase (+25)", "+25 Target", "UI-PANEL", function()
+    Controllers.ResourceTarget += 25
+    if Controllers.ResourceTarget > 250 then Controllers.ResourceTarget = 25 end
+    notify("Target", "Target set to " .. tostring(Controllers.ResourceTarget), "INFO")
+end)
+local rDash = addInfoCard(pResMgr, "Resource Manager", "Resource Dashboard", "Nominal", "UI-PANEL")
+
+-- 4. COMBAT
+addSectionHeader(pCombat, "Combat & Threat Monitors", "GAME-HOOK")
+local cEnemyTrk = addInfoCard(pCombat, "Combat", "Enemy Tracker", "0 scanned", "GAME-HOOK")
+local cBossTrk  = addInfoCard(pCombat, "Combat", "Boss Tracker", "0 scanned", "GAME-HOOK")
+addToggleCard(pCombat, "Combat", "Enemy ESP", "EnemyESP", "GAME-HOOK", function() Controllers:UpdateESP() end)
+addToggleCard(pCombat, "Combat", "Boss ESP", "BossESP", "GAME-HOOK", function() Controllers:UpdateESP() end)
+addToggleCard(pCombat, "Combat", "Health Bar", "ShowHealthBar", "GAME-HOOK")
+addToggleCard(pCombat, "Combat", "Distance Display", "ShowCombatDist", "GAME-HOOK")
+local cInfo     = addInfoCard(pCombat, "Combat", "Combat Information", "Validated scan active", "GAME-HOOK")
+local cWeapon   = addInfoCard(pCombat, "Combat", "Weapon Information", "None equipped", "REAL")
+local cDmgStats = addInfoCard(pCombat, "Combat", "Damage Statistics", "Client combat log: 0", "GAME-HOOK")
+addToggleCard(pCombat, "Combat", "Combat Notifications", "CombatNotifications", "REAL")
+addToggleCard(pCombat, "Combat", "Target Highlight", "TargetHighlight", "GAME-HOOK")
+local cDash     = addInfoCard(pCombat, "Combat", "Combat Dashboard", "Standby", "UI-PANEL")
+addToggleCard(pCombat, "Combat", "Good Mode", "GoodMode", "GAME-HOOK")
+
+-- 5. RESCUE CHILDREN
+addSectionHeader(pRescue, "Rescue Children", "GAME-HOOK")
+local chTracker = addInfoCard(pRescue, "Rescue Children", "Missing Children Tracker", "0 detected", "GAME-HOOK")
+addToggleCard(pRescue, "Rescue Children", "Children ESP", "ChildrenESP", "GAME-HOOK", function() Controllers:UpdateESP() end)
+addToggleCard(pRescue, "Rescue Children", "Children Waypoint", "ChildrenWaypoint", "GAME-HOOK")
+local chProg    = addInfoCard(pRescue, "Rescue Children", "Rescue Progress", "0%", "GAME-HOOK")
+local chCount   = addInfoCard(pRescue, "Rescue Children", "Rescue Counter", "0", "UI-PANEL")
+local chCheck   = addInfoCard(pRescue, "Rescue Children", "Rescue Checklist", "Scan -> Locate -> Rescue", "UI-PANEL")
+addToggleCard(pRescue, "Rescue Children", "Rescue Notifications", "RescueNotifications", "REAL")
+local chStatus  = addInfoCard(pRescue, "Rescue Children", "Rescue Status", "Idle", "GAME-HOOK")
+local chHist    = addInfoCard(pRescue, "Rescue Children", "Rescue History", "None", "UI-PANEL")
+local chDash    = addInfoCard(pRescue, "Rescue Children", "Rescue Dashboard", "Ready", "UI-PANEL")
+addActionButton(pRescue, "Rescue Children", "Rescue Location Marker (TP Nearest)", "TP Child", "GAME-HOOK", function()
+    Controllers:ScanWorld(true)
+    local target = Controllers.ScanCache.Children[1]
+    if target then
+        local ok, msg = Controllers:TeleportToCFrame(CFrame.new(target.Position), target.Name)
+        notify("Rescue", msg, ok and "OK" or "WARN")
+    else
+        notify("Rescue", "No child entity detected", "WARN")
+    end
+end)
+addInfoCard(pRescue, "Rescue Children", "Children Information", "Workspace heuristic scan", "GAME-HOOK")
+
+-- 6. STRONGHOLD
+addSectionHeader(pStrong, "Stronghold", "GAME-HOOK")
+local shLoc    = addInfoCard(pStrong, "Stronghold", "Stronghold Locator", "Scanning...", "GAME-HOOK")
+addToggleCard(pStrong, "Stronghold", "Stronghold ESP", "StrongholdESP", "GAME-HOOK", function() Controllers:UpdateESP() end)
+addToggleCard(pStrong, "Stronghold", "Stronghold Waypoint", "StrongholdWaypoint", "GAME-HOOK")
+local shStatus = addInfoCard(pStrong, "Stronghold", "Raid Status", "Recon", "GAME-HOOK")
+local shProg   = addInfoCard(pStrong, "Stronghold", "Raid Progress", "0%", "GAME-HOOK")
+local shEnemy  = addInfoCard(pStrong, "Stronghold", "Enemy Counter", "0", "GAME-HOOK")
+local shBoss   = addInfoCard(pStrong, "Stronghold", "Boss Information", "None", "GAME-HOOK")
+local shLoot   = addInfoCard(pStrong, "Stronghold", "Loot Tracker", "0", "GAME-HOOK")
+local shCheck  = addInfoCard(pStrong, "Stronghold", "Stronghold Checklist", "0/3", "UI-PANEL")
+addActionButton(pStrong, "Stronghold", "Stronghold Checklist: Advance", "Next Step", "UI-PANEL", function()
+    for _, step in ipairs(Controllers.StrongholdChecklist) do
+        if not step.Done then step.Done = true; notify("Stronghold", "Done: " .. step.Label, "OK"); return end
+    end
+    for _, step in ipairs(Controllers.StrongholdChecklist) do step.Done = false end
+end)
+addToggleCard(pStrong, "Stronghold", "Stronghold Notifications", "StrongholdNotifications", "REAL")
+addInfoCard(pStrong, "Stronghold", "Stronghold History", "None", "UI-PANEL")
+
+-- 7. ESP SYSTEM
+addSectionHeader(pESP, "ESP Targets", "GAME-HOOK")
+addToggleCard(pESP, "ESP System", "Player ESP", "ESP_Player", "REAL", function() Controllers:UpdateESP() end)
+addToggleCard(pESP, "ESP System", "Enemy ESP", "ESP_Enemy", "GAME-HOOK", function() Controllers:UpdateESP() end)
+addToggleCard(pESP, "ESP System", "Animal ESP", "ESP_Animal", "GAME-HOOK", function() Controllers:UpdateESP() end)
+addToggleCard(pESP, "ESP System", "Chest ESP", "ESP_Chest", "GAME-HOOK", function() Controllers:UpdateESP() end)
+addToggleCard(pESP, "ESP System", "Item ESP", "ESP_Item", "GAME-HOOK", function() Controllers:UpdateESP() end)
+addToggleCard(pESP, "ESP System", "Resource ESP", "ESP_Resource", "GAME-HOOK", function() Controllers:UpdateESP() end)
+addToggleCard(pESP, "ESP System", "Boss ESP", "ESP_Boss", "GAME-HOOK", function() Controllers:UpdateESP() end)
+addToggleCard(pESP, "ESP System", "Children ESP", "ESP_Children", "GAME-HOOK", function() Controllers:UpdateESP() end)
+
+addSectionHeader(pESP, "ESP Elements & Limits", "REAL")
+addToggleCard(pESP, "ESP System", "Name ESP", "ESP_Name", "REAL", function() Controllers:UpdateESP() end)
+addToggleCard(pESP, "ESP System", "Distance ESP", "ESP_Distance", "REAL", function() Controllers:UpdateESP() end)
+addToggleCard(pESP, "ESP System", "Health ESP", "ESP_Health", "REAL", function() Controllers:UpdateESP() end)
+addToggleCard(pESP, "ESP System", "Tracer ESP", "ESP_Tracer", "REAL", function() Controllers:UpdateESP() end)
+addToggleCard(pESP, "ESP System", "Highlight ESP", "ESP_Highlight", "REAL", function() Controllers:UpdateESP() end)
+addToggleCard(pESP, "ESP System", "Skeleton ESP", "ESP_Skeleton", "UI-PANEL")
+addSliderCard(pESP, "ESP System", "ESP Distance Limit", "ESP_MaxDistance", 50, 1200, "REAL", function() Controllers:UpdateESP() end)
+addActionButton(pESP, "ESP System", "ESP Color Customization", "Cycle Color", "REAL", function()
+    local pal = { {168,85,247}, {56,189,248}, {244,63,94}, {52,211,153}, {250,204,21} }
+    local cur = Config.State.ESP_Color
+    local nxt = pal[1]
+    for i, c in ipairs(pal) do
+        if c[1] == cur[1] and c[2] == cur[2] and c[3] == cur[3] then nxt = pal[(i % #pal) + 1]; break end
+    end
+    Config.State.ESP_Color = nxt
+    Controllers:ClearESP()
+    Controllers:UpdateESP()
+    notify("ESP Color", string.format("RGB(%d,%d,%d)", nxt[1], nxt[2], nxt[3]), "OK")
+end)
+
+-- 8. TELEPORT
+addSectionHeader(pTeleport, "Warps & Waypoints", "REAL")
+addActionButton(pTeleport, "Teleport", "Teleport to Camp", "TP Camp", "GAME-HOOK", function()
+    local ok, msg = Controllers:TeleportToCamp()
+    notify("Teleport", msg, ok and "OK" or "WARN")
+end)
+addActionButton(pTeleport, "Teleport", "Teleport to Player", "TP Player", "REAL", function()
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer then
+            local ok, msg = Controllers:TeleportToPlayer(plr)
+            notify("Teleport", msg, ok and "OK" or "WARN")
+            return
+        end
+    end
+    notify("Teleport", "No other player in server", "WARN")
+end)
+addActionButton(pTeleport, "Teleport", "Return to Previous Position", "Return", "REAL", function()
+    local ok, msg = Controllers:ReturnToPreviousPosition()
+    notify("Teleport", msg, ok and "OK" or "WARN")
+end)
+addActionButton(pTeleport, "Teleport", "Custom Waypoint: Save Here", "Add WP", "REAL", function()
+    local pos = Utility:GetPosition(LocalPlayer)
+    if pos then
+        table.insert(Config.SavedWaypoints, { Name = "WP #" .. tostring(#Config.SavedWaypoints + 1), Pos = pos, Fav = false })
+        notify("Waypoint", "Saved current location", "OK")
+    end
+end)
+addActionButton(pTeleport, "Teleport", "Saved Locations: TP Latest", "TP WP", "REAL", function()
+    local wp = Config.SavedWaypoints[#Config.SavedWaypoints]
+    if wp then
+        local ok, msg = Controllers:TeleportToCFrame(CFrame.new(wp.Pos), wp.Name)
+        notify("Teleport", msg, ok and "OK" or "WARN")
+    end
+end)
+local tCoords = addInfoCard(pTeleport, "Teleport", "Position Coordinates", "0.0, 0.0, 0.0", "REAL")
+addInfoCard(pTeleport, "Teleport", "Coordinate Display", "Live", "REAL")
+addInfoCard(pTeleport, "Teleport", "Teleport History", "Tracked", "UI-PANEL")
+addInfoCard(pTeleport, "Teleport", "Waypoint Manager", "Active", "UI-PANEL")
+addInfoCard(pTeleport, "Teleport", "Favorite Locations", "Campfire / Center", "UI-PANEL")
+addInfoCard(pTeleport, "Teleport", "Location Search", "Use top search bar", "UI-PANEL")
+
+-- 9. MOVEMENT
+addSectionHeader(pMovement, "Mobility Controls", "REAL")
+addToggleCard(pMovement, "Movement", "Fly", "Fly", "REAL", function(v) Controllers:SetFly(v) end)
+addSliderCard(pMovement, "Movement", "Fly Speed", "FlySpeed", 15, 160, "REAL")
+addToggleCard(pMovement, "Movement", "No Clip", "NoClip", "REAL")
+addToggleCard(pMovement, "Movement", "Infinite Jump", "InfiniteJump", "REAL")
+addToggleCard(pMovement, "Movement", "Walk Speed Toggle", "WalkSpeedEnabled", "REAL")
+addSliderCard(pMovement, "Movement", "Walk Speed", "WalkSpeed", 16, 120, "REAL")
+addToggleCard(pMovement, "Movement", "Jump Power Toggle", "JumpPowerEnabled", "REAL")
+addSliderCard(pMovement, "Movement", "Jump Power", "JumpPower", 50, 220, "REAL")
+
+addSectionHeader(pMovement, "Presets & Reset", "REAL")
+addActionButton(pMovement, "Movement", "Movement Presets", "Cycle Preset", "REAL", function()
+    if Config.State.WalkSpeed <= 20 then
+        Config.State.WalkSpeedEnabled = true; Config.State.WalkSpeed = 36
+        Config.State.JumpPowerEnabled = true; Config.State.JumpPower = 85
+        notify("Movement Preset", "Scout (36 / 85)", "OK")
+    elseif Config.State.WalkSpeed <= 45 then
+        Config.State.WalkSpeed = 65; Config.State.JumpPower = 110
+        notify("Movement Preset", "Sprint (65 / 110)", "OK")
+    else
+        Controllers:ResetMovement()
+        notify("Movement Preset", "Normal reset", "INFO")
+    end
+end)
+addActionButton(pMovement, "Movement", "Save Position", "Save Pos", "REAL", function()
+    local ok, msg = Controllers:SaveCurrentPosition(); notify("Movement", msg, ok and "OK" or "WARN")
+end)
+addActionButton(pMovement, "Movement", "Load Position", "Load Pos", "REAL", function()
+    local ok, msg = Controllers:LoadSavedPosition(); notify("Movement", msg, ok and "OK" or "WARN")
+end)
+addActionButton(pMovement, "Movement", "Reset Movement", "Reset Move", "REAL", function()
+    Controllers:ResetMovement(); notify("Movement", "Reset", "OK")
+end)
+addActionButton(pMovement, "Movement", "Character Reset", "Reset Char", "REAL", function()
+    local ok, msg = Controllers:ResetCharacter(); notify("Character", msg, ok and "WARN" or "ERR")
+end)
+addInfoCard(pMovement, "Movement", "Movement Information", "Respawn safe", "REAL")
+
+-- 10. PLAYER MANAGER
+addSectionHeader(pPlayers, "Players & Avatar", "REAL")
+local plList = addInfoCard(pPlayers, "Player Manager", "Player List", plrName, "REAL")
+local plInfo = addInfoCard(pPlayers, "Player Manager", "Player Information", tostring(#Players:GetPlayers()) .. " online", "REAL")
+addActionButton(pPlayers, "Player Manager", "Copy Username", "Copy User", "REAL", function()
+    if type(setclipboard) == "function" then setclipboard(plrName); notify("Clipboard", "Copied " .. plrName, "OK")
+    else notify("Username", plrName, "INFO") end
+end)
+addActionButton(pPlayers, "Player Manager", "Copy User ID", "Copy ID", "REAL", function()
+    if type(setclipboard) == "function" then setclipboard(plrId); notify("Clipboard", "Copied " .. plrId, "OK")
+    else notify("User ID", plrId, "INFO") end
+end)
+
+local avCard = Instance.new("Frame")
+avCard.Size = UDim2.new(1, 0, 0, 68)
+avCard.BackgroundColor3 = th.BgCard
+avCard.BackgroundTransparency = 0.22
+avCard.BorderSizePixel = 0
+avCard.ZIndex = 3
+avCard.Parent = pPlayers
+Instance.new("UICorner", avCard).CornerRadius = UDim.new(0, 8)
+table.insert(UI.ThemedFrames, { Obj = avCard, Role = "Card", RespectTrans = false })
+
+local avImg = Instance.new("ImageLabel")
+avImg.Size = UDim2.fromOffset(52, 52)
+avImg.Position = UDim2.fromOffset(8, 8)
+avImg.BackgroundColor3 = Color3.fromRGB(20, 16, 34)
+avImg.BorderSizePixel = 0
+avImg.Image = "rbxthumb://type=AvatarHeadShot&id=" .. plrId .. "&w=150&h=150"
+avImg.ZIndex = 4
+avImg.Parent = avCard
+Instance.new("UICorner", avImg).CornerRadius = UDim.new(0, 8)
+
+local avCap = Instance.new("TextLabel")
+avCap.Size = UDim2.new(1, -72, 1, -8)
+avCap.Position = UDim2.fromOffset(68, 4)
+avCap.BackgroundTransparency = 1
+avCap.Font = Enum.Font.GothamBold
+avCap.TextSize = 11
+avCap.TextColor3 = th.Text
+avCap.TextXAlignment = Enum.TextXAlignment.Left
+avCap.TextWrapped = true
+avCap.Text = "Avatar Preview [REAL]\nUser: " .. plrName
+avCap.ZIndex = 4
+avCap.Parent = avCard
+table.insert(UI.ThemedTexts, avCap)
+registerSearchable("Player Manager", "Avatar Preview", "REAL")
+
+addActionButton(pPlayers, "Player Manager", "Copy Avatar by Username", "Copy Av", "REAL", function()
+    avImg.Image = "rbxthumb://type=AvatarHeadShot&id=" .. plrId .. "&w=150&h=150"
+    if type(setclipboard) == "function" then setclipboard(plrName) end
+    notify("Avatar", "Refreshed preview for " .. plrName, "OK")
+end)
+addActionButton(pPlayers, "Player Manager", "Avatar Changer", "Refresh", "REAL", function()
+    local ok, msg = Controllers:ResetCharacter(); notify("Avatar", msg, ok and "WARN" or "ERR")
+end)
+local plCharInfo = addInfoCard(pPlayers, "Player Manager", "Character Information", "Ready", "REAL")
+local plHealthMon = addInfoCard(pPlayers, "Player Manager", "Health Monitor", "100 / 100", "REAL")
+addActionButton(pPlayers, "Player Manager", "Player Waypoint", "Save Plr", "REAL", function()
+    local pos = Utility:GetPosition(LocalPlayer)
+    if pos then
+        table.insert(Config.SavedWaypoints, { Name = "PlrPos", Pos = pos, Fav = false })
+        notify("Player Waypoint", "Saved", "OK")
+    end
+end)
+addInfoCard(pPlayers, "Player Manager", "Player Search", "Use top search bar", "UI-PANEL")
+addInfoCard(pPlayers, "Player Manager", "Player Favorites", "0 starred", "UI-PANEL")
+
+-- 11. INVENTORY
+addSectionHeader(pInventory, "Inventory & Equipment", "REAL")
+local invViewer  = addInfoCard(pInventory, "Inventory", "Inventory Viewer", "Ready", "REAL")
+local invItemCnt = addInfoCard(pInventory, "Inventory", "Item Counter", "0", "REAL")
+local invFoodCnt = addInfoCard(pInventory, "Inventory", "Food Counter", "0", "GAME-HOOK")
+local invWeapInf = addInfoCard(pInventory, "Inventory", "Weapon Information", "None equipped", "REAL")
+addInfoCard(pInventory, "Inventory", "Equipment Information", "Tool inspection active", "REAL")
+local invResCnt  = addInfoCard(pInventory, "Inventory", "Resource Counter", "0", "GAME-HOOK")
+addInfoCard(pInventory, "Inventory", "Item Search", "Use top search bar", "UI-PANEL")
+addInfoCard(pInventory, "Inventory", "Item Categories", "Tools / Food / Resources", "UI-PANEL")
+addInfoCard(pInventory, "Inventory", "Inventory Statistics", "Ready", "UI-PANEL")
+addInfoCard(pInventory, "Inventory", "Inventory Notifications", "Active", "UI-PANEL")
+addInfoCard(pInventory, "Inventory", "Item Details", "Equip tool to inspect", "REAL")
+
+-- 12. VISUAL
+addSectionHeader(pVisual, "Lighting & Camera", "REAL")
+addToggleCard(pVisual, "Visual", "Full Bright", "FullBright", "REAL", function() Controllers:ApplyVisualSettings() end)
+addToggleCard(pVisual, "Visual", "Night Vision", "NightVision", "REAL", function() Controllers:ApplyVisualSettings() end)
+addToggleCard(pVisual, "Visual", "Remove Fog", "RemoveFog", "REAL", function() Controllers:ApplyVisualSettings() end)
+addSliderCard(pVisual, "Visual", "Camera FOV", "CameraFOV", 40, 115, "REAL", function() Controllers:ApplyVisualSettings() end)
+addSliderCard(pVisual, "Visual", "Brightness Control", "Brightness", 0, 8, "REAL", function() Controllers:ApplyVisualSettings() end)
+addSliderCard(pVisual, "Visual", "Contrast Control", "Contrast", 0, 100, "UI-PANEL")
+addToggleCard(pVisual, "Visual", "Hide Name Tags", "HideNameTags", "REAL")
+addToggleCard(pVisual, "Visual", "Disable Particles", "DisableParticles", "REAL", function() Controllers:ApplyVisualSettings() end)
+addToggleCard(pVisual, "Visual", "Disable Shadows", "DisableShadows", "REAL")
+addActionButton(pVisual, "Visual", "Graphics Settings", "Toggle GFX", "REAL", function()
+    local mode = Config.State.DisableShadows and "High" or "Low"
+    local ok, msg = Controllers:ApplyGraphicsPreset(mode); notify("Graphics", msg, ok and "OK" or "WARN")
+end)
+addActionButton(pVisual, "Visual", "Visual Presets", "Cycle Preset", "REAL", function()
+    Config.State.FullBright = not Config.State.FullBright
+    Config.State.RemoveFog = Config.State.FullBright
+    Controllers:ApplyVisualSettings()
+    notify("Visual Preset", Config.State.FullBright and "Bright + Clear" or "Restored", "OK")
+end)
+addActionButton(pVisual, "Visual", "Camera Settings", "Reset FOV", "REAL", function()
+    Config.State.CameraFOV = 70; Controllers:ApplyVisualSettings(); notify("Camera", "FOV 70", "OK")
+end)
+addActionButton(pVisual, "Visual", "Color Customization", "Cycle Color", "REAL", function()
+    notify("Visual Color", "Updated", "OK")
+end)
+addActionButton(pVisual, "Visual", "Copy Avatar Menggunakan Username", "Copy Avatar", "REAL", function()
+    avImg.Image = "rbxthumb://type=AvatarHeadShot&id=" .. plrId .. "&w=150&h=150"
+    if type(setclipboard) == "function" then setclipboard(plrName) end
+    notify("Visual", "Copied " .. plrName, "OK")
+end)
+
+-- 13. MAP SYSTEM
+addSectionHeader(pMap, "Map & Markers", "GAME-HOOK")
+addInfoCard(pMap, "Map System", "Map Viewer", "Radar active", "UI-PANEL")
+local mapCamp   = addInfoCard(pMap, "Map System", "Camp Marker", "Scanning...", "GAME-HOOK")
+local mapStrong = addInfoCard(pMap, "Map System", "Stronghold Marker", "Scanning...", "GAME-HOOK")
+local mapChild  = addInfoCard(pMap, "Map System", "Children Marker", "0", "GAME-HOOK")
+local mapRes    = addInfoCard(pMap, "Map System", "Resource Marker", "0", "GAME-HOOK")
+local mapPlr    = addInfoCard(pMap, "Map System", "Player Marker", plrName, "REAL")
+local mapEnemy  = addInfoCard(pMap, "Map System", "Enemy Marker", "0", "GAME-HOOK")
+local mapBoss   = addInfoCard(pMap, "Map System", "Boss Marker", "0", "GAME-HOOK")
+local mapCustom = addInfoCard(pMap, "Map System", "Custom Markers", "1", "REAL")
+local mapCoord  = addInfoCard(pMap, "Map System", "Coordinate Display", "0.0, 0.0, 0.0", "REAL")
+addInfoCard(pMap, "Map System", "Map Information", "Workspace scan", "GAME-HOOK")
+addActionButton(pMap, "Map System", "Waypoint Management", "Add Marker", "REAL", function()
+    local pos = Utility:GetPosition(LocalPlayer)
+    if pos then
+        table.insert(Config.SavedWaypoints, { Name = "Marker_" .. tostring(#Config.SavedWaypoints + 1), Pos = pos, Fav = false })
+        notify("Map", "Added marker", "OK")
+    end
+end)
+
+-- 14. ANIMAL TRACKER
+addSectionHeader(pAnimal, "Wildlife Tracker", "GAME-HOOK")
+addToggleCard(pAnimal, "Animal Tracker", "Animal ESP", "ESP_Animal", "GAME-HOOK", function() Controllers:UpdateESP() end)
+local anInfo = addInfoCard(pAnimal, "Animal Tracker", "Animal Information", "Scanning...", "GAME-HOOK")
+local anDist = addInfoCard(pAnimal, "Animal Tracker", "Animal Distance", "N/A", "GAME-HOOK")
+local anLoc  = addInfoCard(pAnimal, "Animal Tracker", "Animal Location", "N/A", "GAME-HOOK")
+local anHP   = addInfoCard(pAnimal, "Animal Tracker", "Animal Health", "N/A", "GAME-HOOK")
+local anTrk  = addInfoCard(pAnimal, "Animal Tracker", "Animal Tracker", "0", "GAME-HOOK")
+addInfoCard(pAnimal, "Animal Tracker", "Animal Notifications", "Active", "UI-PANEL")
+local anCnt  = addInfoCard(pAnimal, "Animal Tracker", "Animal Counter", "0", "GAME-HOOK")
+
+-- 15. BASE MANAGER
+addSectionHeader(pBase, "Camp & Base", "GAME-HOOK")
+local bCampInfo = addInfoCard(pBase, "Base Manager", "Camp Information", "Scanning...", "GAME-HOOK")
+local bStatus   = addInfoCard(pBase, "Base Manager", "Base Status", "Active", "GAME-HOOK")
+addActionButton(pBase, "Base Manager", "Camp Waypoint", "TP Camp", "GAME-HOOK", function()
+    local ok, msg = Controllers:TeleportToCamp(); notify("Base", msg, ok and "OK" or "WARN")
+end)
+local bResCnt = addInfoCard(pBase, "Base Manager", "Base Resource Counter", "W:0 | Fu:0", "GAME-HOOK")
+local bCheck  = addInfoCard(pBase, "Base Manager", "Base Checklist", "0/3", "UI-PANEL")
+addActionButton(pBase, "Base Manager", "Base Checklist: Toggle", "Toggle", "UI-PANEL", function()
+    for _, step in ipairs(Controllers.BaseChecklist) do
+        if not step.Done then step.Done = true; notify("Base", "Done: " .. step.Label, "OK"); return end
+    end
+    for _, step in ipairs(Controllers.BaseChecklist) do step.Done = false end
+end)
+addInfoCard(pBase, "Base Manager", "Base Notifications", "Active", "UI-PANEL")
+addInfoCard(pBase, "Base Manager", "Base Statistics", "Ready", "UI-PANEL")
+addInfoCard(pBase, "Base Manager", "Base Improvement Planner", "Keep fuel & light ready", "UI-PANEL")
+addActionButton(pBase, "Base Manager", "Camp Position Saver", "Save Camp", "REAL", function()
+    local pos = Utility:GetPosition(LocalPlayer)
+    if pos then
+        Config.SavedWaypoints[1] = { Name = "Campfire / Center", Pos = pos, Fav = true }
+        notify("Base", "Camp position updated", "OK")
+    end
+end)
+
+-- 16. SURVIVAL MANAGER
+addSectionHeader(pSurvival, "Survival & Cycle", "GAME-HOOK")
+local sHPMon    = addInfoCard(pSurvival, "Survival Mgr", "Health Monitor", "100 / 100", "REAL")
+local sFoodMon  = addInfoCard(pSurvival, "Survival Mgr", "Food Monitor", "0", "GAME-HOOK")
+local sFuelMon  = addInfoCard(pSurvival, "Survival Mgr", "Fuel Monitor", "0", "GAME-HOOK")
+addInfoCard(pSurvival, "Survival Mgr", "Survival Checklist", "Check HP & Light", "UI-PANEL")
+local sNightCnt = addInfoCard(pSurvival, "Survival Mgr", "Night Countdown", "Day/Night", "GAME-HOOK")
+local sDayCnt   = addInfoCard(pSurvival, "Survival Mgr", "Day Countdown", "Day 1", "GAME-HOOK")
+local sDanger   = addInfoCard(pSurvival, "Survival Mgr", "Danger Notifications", "Normal", "GAME-HOOK")
+local sStats    = addInfoCard(pSurvival, "Survival Mgr", "Survival Statistics", "Active", "REAL")
+local sDash     = addInfoCard(pSurvival, "Survival Mgr", "Status Dashboard", "Healthy", "REAL")
+addInfoCard(pSurvival, "Survival Mgr", "Survival Tips", "Stay safe at night", "UI-PANEL")
+
+-- 17. PERFORMANCE
+addSectionHeader(pPerf, "FPS, Ping & Optimization", "REAL")
+local perfFPS   = addInfoCard(pPerf, "Performance", "FPS Monitor", "60 FPS", "REAL")
+local perfPing  = addInfoCard(pPerf, "Performance", "Ping Monitor", "0 ms", "REAL")
+local perfMem   = addInfoCard(pPerf, "Performance", "Memory Information", "0 MB", "REAL")
+local perfStats = addInfoCard(pPerf, "Performance", "Performance Statistics", "Adaptive", "REAL")
+addActionButton(pPerf, "Performance", "Graphics Presets", "Low GFX", "REAL", function()
+    local ok, msg = Controllers:ApplyGraphicsPreset("Low"); notify("Performance", msg, ok and "OK" or "WARN")
+end)
+addActionButton(pPerf, "Performance", "Low Graphics Mode", "Auto GFX", "REAL", function()
+    local ok, msg = Controllers:ApplyGraphicsPreset("High"); notify("Performance", msg, ok and "OK" or "WARN")
+end)
+addActionButton(pPerf, "Performance", "Effects Control", "Disable FX", "REAL", function()
+    Config.State.DisableParticles = true; Controllers:ApplyVisualSettings(); notify("Performance", "FX disabled", "OK")
+end)
+addToggleCard(pPerf, "Performance", "UI Performance Mode", "AnimationsEnabled", "REAL", function(v)
+    Config.State.AnimationsEnabled = not v
+end)
+addInfoCard(pPerf, "Performance", "Performance Notifications", "Active", "UI-PANEL")
+
+-- 18. AUTOMATION
+addSectionHeader(pAuto, "Background Automation", "REAL")
+addToggleCard(pAuto, "Automation", "Auto Save Configuration", "AutoSaveConfig", "REAL")
+addToggleCard(pAuto, "Automation", "Auto Update Dashboard", "AutoUpdateDash", "REAL")
+addToggleCard(pAuto, "Automation", "Auto Refresh Player List", "AutoRefreshPlayers", "REAL")
+addToggleCard(pAuto, "Automation", "Auto Refresh Resource Counter", "AutoRefreshResources", "GAME-HOOK")
+addToggleCard(pAuto, "Automation", "Auto Refresh ESP", "AutoRefreshESP", "REAL")
+addToggleCard(pAuto, "Automation", "Auto Notification", "AutoNotification", "REAL")
+addToggleCard(pAuto, "Automation", "Auto Restore Settings", "AutoRestoreSettings", "REAL")
+addInfoCard(pAuto, "Automation", "Automation Status", "Running", "REAL")
+addInfoCard(pAuto, "Automation", "Automation Manager", "Active", "UI-PANEL")
+
+-- 19. CUSTOMIZATION & V5 EXCLUSIVES
+addSectionHeader(pCustom, "Themes & Accents", "REAL")
+local curThemeLbl = addInfoCard(pCustom, "Customization", "UI Theme", Config.State.ThemeName, "REAL")
+addActionButton(pCustom, "Customization", "Purple Neon Theme", "Purple", "REAL", function()
+    Config.State.ThemeName = "PurpleNeon"; Config.State.UseCustomAccent = false; curThemeLbl.Text = "PurpleNeon"; UI:ApplyTheme()
+end)
+addActionButton(pCustom, "Customization", "Blue Neon Theme", "Blue", "REAL", function()
+    Config.State.ThemeName = "BlueNeon"; Config.State.UseCustomAccent = false; curThemeLbl.Text = "BlueNeon"; UI:ApplyTheme()
+end)
+addActionButton(pCustom, "Customization", "Red Neon Theme", "Red", "REAL", function()
+    Config.State.ThemeName = "RedNeon"; Config.State.UseCustomAccent = false; curThemeLbl.Text = "RedNeon"; UI:ApplyTheme()
+end)
+addActionButton(pCustom, "Customization", "Green Neon Theme", "Green", "REAL", function()
+    Config.State.ThemeName = "GreenNeon"; Config.State.UseCustomAccent = false; curThemeLbl.Text = "GreenNeon"; UI:ApplyTheme()
+end)
+addActionButton(pCustom, "Customization", "Custom Accent Color", "Cycle", "REAL", function()
+    local acc = { {168,85,247}, {217,70,239}, {56,189,248}, {52,211,153}, {244,63,94} }
+    local cur = Config.State.CustomAccent; local nxt = acc[1]
+    for i, a in ipairs(acc) do if a[1]==cur[1] and a[2]==cur[2] and a[3]==cur[3] then nxt = acc[(i%#acc)+1]; break end end
+    Config.State.CustomAccent = nxt; Config.State.UseCustomAccent = true; UI:ApplyTheme()
+    notify("Accent", string.format("RGB(%d,%d,%d)", nxt[1], nxt[2], nxt[3]), "OK")
+end)
+
+addSectionHeader(pCustom, "Layout & V5 Exclusives", "V5 EXCLUSIVE")
+addSliderCard(pCustom, "Customization", "UI Scale", "UIScale", 0.75, 1.2, "REAL", function() refreshResponsiveScale() end)
+addSliderCard(pCustom, "Customization", "UI Transparency", "UITransparency", 0, 0.5, "REAL", function() UI:ApplyTheme() end)
+addActionButton(pCustom, "Customization", "Font Settings", "Cycle Font", "REAL", function()
+    Config.State.FontIndex = (Config.State.FontIndex % 4) + 1; UI:ApplyTheme(); notify("Font", "Style #" .. tostring(Config.State.FontIndex), "OK")
+end)
+addToggleCard(pCustom, "Customization", "Animation Settings", "AnimationsEnabled", "REAL")
+addActionButton(pCustom, "Customization", "Button Style", "Cycle", "UI-PANEL", function()
+    Config.State.ButtonStyle = (Config.State.ButtonStyle == "Rounded") and "NeonSharp" or "Rounded"
+    notify("Button Style", Config.State.ButtonStyle, "INFO")
+end)
+addActionButton(pCustom, "Customization", "Sidebar Style", "Toggle Side", "REAL", function()
+    if Config.State.SidebarStyle == "Expanded" then
+        Config.State.SidebarStyle = "Compact"
+        sidebar.Size = UDim2.new(0, 128, 1, -46)
+        contentArea.Size = UDim2.new(1, -128, 1, -46)
+        contentArea.Position = UDim2.fromOffset(128, 46)
+    else
+        Config.State.SidebarStyle = "Expanded"
+        sidebar.Size = UDim2.new(0, 185, 1, -46)
+        contentArea.Size = UDim2.new(1, -185, 1, -46)
+        contentArea.Position = UDim2.fromOffset(185, 46)
+    end
+end)
+addActionButton(pCustom, "Customization", "VORTEX Profile Manager", "Save Prof", "UI-PANEL", function()
+    Config.Profiles[Config.State.ActiveProfile] = table.clone(Config.State)
+    notify("Profile", "Saved " .. Config.State.ActiveProfile, "OK")
+end)
+addActionButton(pCustom, "Customization", "VORTEX AI Assistant UI", "Ask AI", "UI-PANEL", function()
+    Controllers:ScanWorld(false)
+    local sc = Controllers.ScanCache
+    notify("VORTEX AI", string.format("Res:%d | Enemy:%d | Child:%d", #sc.Resources, #sc.Enemies, #sc.Children), "INFO")
+end)
+addActionButton(pCustom, "Customization", "VORTEX Command Center", "Scan & TP", "REAL", function()
+    Controllers:ScanWorld(true)
+    local ok, msg = Controllers:TeleportToCamp(); notify("Command Center", msg, ok and "OK" or "WARN")
+end)
+addInfoCard(pCustom, "Customization", "VORTEX Dashboard Widgets & Status", "Active", "UI-PANEL")
+local v5LogCard = addInfoCard(pCustom, "Customization", "VORTEX Activity Log & Search Hist", "0 logs | 0 searches", "UI-PANEL")
+
+-- 20. SETTINGS
+addSectionHeader(pSettings, "Config & Reset", "REAL")
+addActionButton(pSettings, "Settings", "Save Configuration", "Save", "REAL", function()
+    local ok, msg = Config:SaveToFile(); notify("Config", msg, ok and "OK" or "WARN")
+end)
+addActionButton(pSettings, "Settings", "Load Configuration", "Load", "REAL", function()
+    local ok, msg = Config:LoadFromFile()
+    if ok then UI:ApplyTheme(); refreshResponsiveScale(); Controllers:ApplyVisualSettings() end
+    notify("Config", msg, ok and "OK" or "WARN")
+end)
+addActionButton(pSettings, "Settings", "VORTEX Settings Backup", "Backup", "REAL", function()
+    local ok, msg = Config:SaveToFile(Config.BackupPath); notify("Backup", msg, ok and "OK" or "WARN")
+end)
+addActionButton(pSettings, "Settings", "Reset Configuration", "Reset", "REAL", function()
+    Config:ResetState(); Controllers:ResetMovement(); UI:ApplyTheme(); refreshResponsiveScale(); notify("Config", "Reset", "WARN")
+end)
+addActionButton(pSettings, "Settings", "VORTEX Reset Center & Reset UI", "Reset UI", "REAL", function()
+    mainWin.Position = UDim2.fromScale(0.5, 0.5); Config.State.UIScale = 1.0; refreshResponsiveScale(); UI:ApplyTheme()
+    notify("Reset UI", "Centered & scaled", "OK")
+end)
+
+addSectionHeader(pSettings, "Platform & Diagnostics", "REAL")
+addActionButton(pSettings, "Settings", "Keybind Settings", "RightCtrl", "REAL", function()
+    notify("Keybind", "RightControl or V5 button", "INFO")
+end)
+addActionButton(pSettings, "Settings", "VORTEX Mobile Optimization", "Mobile Mode", "REAL", function()
+    Config.State.MobileMode = true; Config.State.SidebarStyle = "Compact"; Config.State.UIScale = 0.9; refreshResponsiveScale()
+    notify("Mobile Mode", "Applied", "OK")
+end)
+addActionButton(pSettings, "Settings", "PC Mode", "PC Mode", "REAL", function()
+    Config.State.MobileMode = false; Config.State.SidebarStyle = "Expanded"; Config.State.UIScale = 1.0; refreshResponsiveScale()
+    notify("PC Mode", "Applied", "OK")
+end)
+addActionButton(pSettings, "Settings", "Minimize Hub", "Minimize", "REAL", function() toggleHubVisibility(false) end)
+addActionButton(pSettings, "Settings", "Reopen Hub", "Reopen", "REAL", function() toggleHubVisibility(true) end)
+addActionButton(pSettings, "Settings", "Close Hub", "Unload", "REAL", function()
+    if type(env.VortexHubV5Cleanup) == "function" then env.VortexHubV5Cleanup() end
+end)
+addToggleCard(pSettings, "Settings", "Debug Mode", "DebugMode", "REAL")
+addInfoCard(pSettings, "Settings", "About VORTEX", "VORTEX HUB V5 – GODLIKE", "UI-PANEL")
+addInfoCard(pSettings, "Settings", "Version Information", "v5.0.2-BG96177671243782", "UI-PANEL")
+addInfoCard(pSettings, "Settings", "Feature Status", "Real + Game-Hook + UI-Panel", "UI-PANEL")
+local sDebugInf = addInfoCard(pSettings, "Settings", "Debug Information", "Ready", "REAL")
+
+-- ============================================================================
+-- 8. QUICK SEARCH
+-- ============================================================================
+local function renderSearch(query)
+    local q = string.lower((tostring(query or "")):gsub("^%s+", ""):gsub("%s+$", ""))
+    for _, ch in ipairs(searchPage:GetChildren()) do
+        if ch:IsA("TextButton") or ch:IsA("TextLabel") then ch:Destroy() end
+    end
+    if q == "" then
+        searchPage.Visible = false
+        if ActiveTabName and Tabs[ActiveTabName] then Tabs[ActiveTabName].Page.Visible = true end
+        return
+    end
+    for _, t in pairs(Tabs) do t.Page.Visible = false end
+    searchPage.Visible = true
+
+    local count = 0
+    for _, item in ipairs(UI.AllSearchableItems) do
+        if string.find(string.lower(item.Title), q, 1, true)
+            or string.find(string.lower(item.Category), q, 1, true)
+            or string.find(string.lower(item.Status), q, 1, true) then
+            count += 1
+            local b = Instance.new("TextButton")
+            b.Size = UDim2.new(1, 0, 0, 32)
+            b.BackgroundColor3 = UI:GetCurrentTheme().BgCard
+            b.BackgroundTransparency = 0.2
+            b.BorderSizePixel = 0
+            b.Font = Enum.Font.GothamBold
+            b.TextSize = 11
+            b.TextColor3 = UI:GetCurrentTheme().Text
+            b.TextXAlignment = Enum.TextXAlignment.Left
+            b.Text = string.format("  [%s] %s (%s)", item.Category, item.Title, item.Status)
+            b.ZIndex = 4
+            b.Parent = searchPage
+            Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
+            b.MouseButton1Click:Connect(function()
+                table.insert(Config.SearchHistory, 1, q)
+                searchBox.Text = ""
+                renderSearch("")
+                if Tabs[item.Category] then Tabs[item.Category].Select() end
+            end)
+        end
+    end
+    if count == 0 then
+        local empty = Instance.new("TextLabel")
+        empty.Size = UDim2.new(1, 0, 0, 32)
+        empty.BackgroundTransparency = 1
+        empty.Font = Enum.Font.GothamBold
+        empty.TextSize = 11
+        empty.TextColor3 = UI:GetCurrentTheme().SubText
+        empty.Text = "No matches for: " .. tostring(query)
+        empty.ZIndex = 4
+        empty.Parent = searchPage
+    end
+end
+
+searchBox:GetPropertyChangedSignal("Text"):Connect(function() renderSearch(searchBox.Text) end)
+
+-- ============================================================================
+-- 9. REAL-TIME LOOPS & CLEANUP
+-- ============================================================================
+Utility:TrackConnection(UserInputService.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    if input.KeyCode == Enum.KeyCode.RightControl then
+        toggleHubVisibility()
+    elseif input.KeyCode == Enum.KeyCode.Space and Config.State.InfiniteJump then
+        local hum = Utility:GetHumanoid(LocalPlayer)
+        if hum then pcall(function() hum:ChangeState(Enum.HumanoidStateType.Jumping) end) end
+    end
+end))
+
+if LocalPlayer then
+    Utility:TrackConnection(LocalPlayer.CharacterAdded:Connect(function()
+        task.wait(0.2)
+        if Config.State.Fly then
+            Controllers:SetFly(false)
+            Controllers:SetFly(true)
+        end
+        Controllers:ApplyVisualSettings()
+    end))
+end
+
+local fpsAcc, fpsCnt, liveFPS = 0, 0, 60
+Utility:TrackConnection(RunService.RenderStepped:Connect(function(dt)
+    if not isAlive() then return end
+    fpsAcc += dt
+    fpsCnt += 1
+    if fpsAcc >= 0.5 then
+        liveFPS = math.clamp(math.floor(fpsCnt / fpsAcc + 0.5), 1, 240)
+        fpsAcc = 0; fpsCnt = 0
+    end
+
+    local char = Utility:GetCharacter(LocalPlayer)
+    local hum = Utility:GetHumanoid(LocalPlayer)
+    local root = Utility:GetRoot(LocalPlayer)
+
+    if hum then
+        pcall(function()
+            if Config.State.WalkSpeedEnabled then hum.WalkSpeed = tonumber(Config.State.WalkSpeed) or 24 end
+            if Config.State.JumpPowerEnabled then hum.UseJumpPower = true; hum.JumpPower = tonumber(Config.State.JumpPower) or 65 end
+        end)
+    end
+    if Config.State.NoClip and char then
+        for _, part in ipairs(char:GetDescendants()) do
+            if part:IsA("BasePart") and part.CanCollide then part.CanCollide = false end
+        end
+    end
+    if Config.State.Fly and root and Controllers.FlyBodyVel and Controllers.FlyBodyGyro then
+        pcall(function()
+            local cam = Workspace.CurrentCamera
+            local dir = hum and hum.MoveDirection or Vector3.zero
+            local spd = tonumber(Config.State.FlySpeed) or 55
+            if dir.Magnitude > 0.01 then
+                local look = cam and cam.CFrame.LookVector or Vector3.new(0, 0, -1)
+                Controllers.FlyBodyVel.Velocity = Vector3.new(dir.X * spd, (look.Y * dir.Z) * spd * 0.45, dir.Z * spd)
+            else
+                Controllers.FlyBodyVel.Velocity = Vector3.zero
+            end
+            if cam then Controllers.FlyBodyGyro.CFrame = CFrame.lookAt(root.Position, root.Position + cam.CFrame.LookVector) end
+        end)
+    end
+end))
+
+task.spawn(function()
+    while isAlive() and screenGui.Parent do
+        pcall(function()
+            local s = Config.State
+            local anyFarm = s.AutoWood or s.AutoFood or s.AutoStone or s.AutoScrap
+                or s.AutoGems or s.AutoFuel or s.AutoResources or s.AutoHarvest
+                or s.AutoCook or s.AutoSelectedItem
+            if anyFarm then
+                Controllers:ScanWorld(false)
+                local rad = tonumber(s.FarmRadius) or 35
+                local pool = {}
+                local function addP(list, act)
+                    if act then for _, it in ipairs(list) do table.insert(pool, it) end end
+                end
+                addP(Controllers.ScanCache.Wood, s.AutoWood or s.AutoResources or (s.AutoSelectedItem and s.SelectedFarmItem == "Wood"))
+                addP(Controllers.ScanCache.Food, s.AutoFood or s.AutoHarvest or s.AutoCook or (s.AutoSelectedItem and s.SelectedFarmItem == "Food"))
+                addP(Controllers.ScanCache.Stone, s.AutoStone or s.AutoResources or (s.AutoSelectedItem and s.SelectedFarmItem == "Stone"))
+                addP(Controllers.ScanCache.Scrap, s.AutoScrap or s.AutoResources or (s.AutoSelectedItem and s.SelectedFarmItem == "Scrap"))
+                addP(Controllers.ScanCache.Gems, s.AutoGems or s.AutoResources or (s.AutoSelectedItem and s.SelectedFarmItem == "Gems"))
+                addP(Controllers.ScanCache.Fuel, s.AutoFuel or s.AutoResources or (s.AutoSelectedItem and s.SelectedFarmItem == "Fuel"))
+
+                local nAct = 0
+                for _, it in ipairs(pool) do
+                    if nAct >= 3 then break end
+                    if Controllers:InteractWithObject(it.Instance, rad) then nAct += 1 end
+                end
+            end
+
+            if s.AutoRefreshESP then Controllers:UpdateESP() end
+
+            if s.AutoUpdateDash then
+                local hum = Utility:GetHumanoid(LocalPlayer)
+                local pos = Utility:GetPosition(LocalPlayer)
+                local phase = Controllers:GetGamePhaseInfo()
+                local sc = Controllers.ScanCache
+                local hpC = hum and math.floor(hum.Health) or 0
+                local hpM = hum and math.floor(hum.MaxHealth) or 0
+                local pStr = Utility:FormatVec3(pos)
+
+                local ping = 0
+                pcall(function() ping = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue() + 0.5) end)
+                local mem = 0
+                pcall(function() mem = math.floor(Stats:GetTotalMemoryUsageMb() + 0.5) end)
+
+                dHealth.Text = tostring(hpC); dMaxHealth.Text = tostring(hpM)
+                dDay.Text = "Day " .. tostring(phase.Day); dNight.Text = phase.Phase
+                dPlayersCnt.Text = tostring(#Players:GetPlayers())
+                dFPS.Text = tostring(liveFPS) .. " FPS"; dPing.Text = tostring(ping) .. " ms"
+                dSession.Text = Utility:FormatTime(os.clock() - Controllers.SessionStart)
+                dPos.Text = pStr; dBiome.Text = phase.Biome
+
+                local favs = {}
+                for k, v in pairs(Config.Favorites) do if v then table.insert(favs, k) end end
+                dFavs.Text = (#favs > 0) and table.concat(favs, ", ") or "None starred yet"
+
+                fResCounter.Text = string.format("W:%d St:%d Sc:%d G:%d Fu:%d", #sc.Wood, #sc.Stone, #sc.Scrap, #sc.Gems, #sc.Fuel)
+                fStats.Text = "Scanned: " .. tostring(#sc.Resources)
+                rWood.Text = tostring(#sc.Wood); rStone.Text = tostring(#sc.Stone); rScrap.Text = tostring(#sc.Scrap)
+                rGem.Text = tostring(#sc.Gems); rFood.Text = tostring(#sc.Food); rFuel.Text = tostring(#sc.Fuel)
+                rStats.Text = "Total: " .. tostring(#sc.Resources); rAlert.Text = "Target: " .. tostring(Controllers.ResourceTarget)
+                local rDone = 0; for _, c in ipairs(Controllers.ResourceChecklist) do if c.Done then rDone += 1 end end
+                rCheck.Text = tostring(rDone) .. "/4"
+
+                cEnemyTrk.Text = tostring(#sc.Enemies) .. " scanned"; cBossTrk.Text = tostring(#sc.Bosses) .. " scanned"
+                local eq = LocalPlayer and LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Tool")
+                cWeapon.Text = eq and eq.Name or "None equipped"
+
+                local bag = LocalPlayer and LocalPlayer:FindFirstChild("Backpack")
+                local bCnt = bag and #bag:GetChildren() or 0
+                invItemCnt.Text = tostring(bCnt); invFoodCnt.Text = tostring(#sc.Food); invResCnt.Text = tostring(#sc.Resources)
+
+                chTracker.Text = tostring(#sc.Children) .. " detected"
+                shLoc.Text = sc.Stronghold and (sc.Stronghold.Name .. " @ " .. Utility:FormatVec3(sc.Stronghold.Position)) or "None detected"
+                shEnemy.Text = tostring(#sc.Enemies); shBoss.Text = sc.Bosses[1] and sc.Bosses[1].Name or "None"
+                shLoot.Text = string.format("%d chests, %d items", #sc.Chests, #sc.Items)
+
+                mapCamp.Text = sc.Camp and Utility:FormatVec3(sc.Camp.Position) or "Not found"
+                mapStrong.Text = sc.Stronghold and Utility:FormatVec3(sc.Stronghold.Position) or "Not found"
+                mapChild.Text = tostring(#sc.Children); mapRes.Text = tostring(#sc.Resources)
+                mapPlr.Text = plrName .. " (" .. pStr .. ")"; mapEnemy.Text = tostring(#sc.Enemies); mapBoss.Text = tostring(#sc.Bosses)
+                mapCustom.Text = tostring(#Config.SavedWaypoints); mapCoord.Text = pStr
+
+                anTrk.Text = tostring(#sc.Animals); anCnt.Text = tostring(#sc.Animals)
+                if sc.Animals[1] and pos then
+                    anInfo.Text = sc.Animals[1].Name
+                    anDist.Text = string.format("%.1fm", (sc.Animals[1].Position - pos).Magnitude)
+                    anLoc.Text = Utility:FormatVec3(sc.Animals[1].Position)
+                else
+                    anInfo.Text = "None"; anDist.Text = "N/A"; anLoc.Text = "N/A"
+                end
+
+                bCampInfo.Text = sc.Camp and (sc.Camp.Name .. " @ " .. Utility:FormatVec3(sc.Camp.Position)) or "Not detected"
+                bResCnt.Text = string.format("W:%d | Fu:%d", #sc.Wood, #sc.Fuel)
+                local bDone = 0; for _, c in ipairs(Controllers.BaseChecklist) do if c.Done then bDone += 1 end end
+                bCheck.Text = tostring(bDone) .. "/3"
+
+                sHPMon.Text = tostring(hpC) .. " / " .. tostring(hpM)
+                sFoodMon.Text = tostring(#sc.Food); sFuelMon.Text = tostring(#sc.Fuel)
+                sNightCnt.Text = string.format("%.2f (%s)", phase.ClockTime, phase.Phase)
+                sDayCnt.Text = "Day " .. tostring(phase.Day)
+                sDanger.Text = (#sc.Enemies > 0 or phase.IsNight) and "Alert" or "Normal"
+                sStats.Text = Utility:FormatTime(os.clock() - Controllers.SessionStart)
+
+                perfFPS.Text = tostring(liveFPS) .. " FPS"; perfPing.Text = tostring(ping) .. " ms"; perfMem.Text = tostring(mem) .. " MB"
+                v5LogCard.Text = string.format("%d logs | %d searches", #Config.ActivityLog, #Config.SearchHistory)
+                sDebugInf.Text = Config.State.DebugMode and ("ON | " .. (Config.ActivityLog[1] or "Ready")) or "OFF"
+
+                if s.AutoRefreshPlayers then
+                    local pNames = {}
+                    for _, p in ipairs(Players:GetPlayers()) do table.insert(pNames, p.Name) end
+                    plList.Text = table.concat(pNames, ", ")
+                    plInfo.Text = tostring(#pNames) .. " online"
+                    plHealthMon.Text = tostring(hpC) .. " / " .. tostring(hpM)
+                    plCharInfo.Text = hum and tostring(hum.RigType) or "No Char"
+                end
+            end
+        end)
+        task.wait(0.5)
+    end
+end)
+
+env.VortexHubV5Cleanup = function()
+    env.VortexHubV5Gen = (tonumber(env.VortexHubV5Gen) or 0) + 1
+    for _, c in ipairs(Utility.Connections) do pcall(function() c:Disconnect() end) end
+    table.clear(Utility.Connections)
+    for _, fn in ipairs(Utility.CleanupTasks) do pcall(fn) end
+    table.clear(Utility.CleanupTasks)
+    Controllers:SetFly(false)
+    Controllers:ClearESP()
+    if Controllers.ESPFolder and Controllers.ESPFolder.Parent then pcall(function() Controllers.ESPFolder:Destroy() end) end
+    if Controllers.NightVisionCC and Controllers.NightVisionCC.Parent then pcall(function() Controllers.NightVisionCC:Destroy() end) end
+    if screenGui and screenGui.Parent then pcall(function() screenGui:Destroy() end) end
+end
+
+notify("VORTEX HUB V5", "Loaded with Full-Screen BG 96177671243782!", "OK")

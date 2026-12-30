@@ -1,0 +1,2006 @@
+-- ============================================================================
+-- VORTEX HUB V5 - GODLIKE EDITION (99 NIGHTS IN THE FOREST)
+-- Modular Architecture: Core/Util | Settings/Themes | Controllers | UI
+-- ============================================================================
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+local Workspace = game:GetService("Workspace")
+local Stats = game:GetService("Stats")
+local VirtualUser = game:GetService("VirtualUser")
+
+local env = (type(getgenv) == "function" and getgenv()) or _G
+if type(env.VortexHubV5Cleanup) == "function" then
+	pcall(env.VortexHubV5Cleanup)
+end
+
+local generation = (env.VortexHubV5Generation or 0) + 1
+env.VortexHubV5Generation = generation
+local function isCurrent()
+	return env.VortexHubV5Generation == generation
+end
+
+local localPlayer = Players.LocalPlayer
+while not localPlayer do
+	Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
+	localPlayer = Players.LocalPlayer
+end
+
+-- ============================================================================
+-- 1. UTILITY MODULE
+-- ============================================================================
+local Util = {}
+
+function Util.rgb(r, g, b)
+	return Color3.fromRGB(r, g, b)
+end
+
+function Util.make(className, parent, name, props)
+	local ok, obj = pcall(Instance.new, className)
+	if not ok or not obj then
+		return nil
+	end
+	if name then
+		obj.Name = name
+	end
+	if obj:IsA("GuiObject") then
+		obj.BorderSizePixel = 0
+	end
+	for k, v in pairs(props or {}) do
+		pcall(function()
+			obj[k] = v
+		end)
+	end
+	if parent then
+		pcall(function()
+			obj.Parent = parent
+		end)
+	end
+	return obj
+end
+
+function Util.round(obj, radiusPx)
+	return Util.make("UICorner", obj, "Corner", {
+		CornerRadius = UDim.new(0, radiusPx or 10),
+	})
+end
+
+function Util.stroke(obj, color, thickness, transparency)
+	return Util.make("UIStroke", obj, "Stroke", {
+		Color = color,
+		Thickness = thickness or 1.2,
+		Transparency = transparency or 0.4,
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+	})
+end
+
+function Util.gradient(obj, c1, c2, rotation)
+	return Util.make("UIGradient", obj, "Gradient", {
+		Color = ColorSequence.new(c1, c2),
+		Rotation = rotation or 135,
+	})
+end
+
+function Util.tween(obj, duration, goal, style, dir)
+	if not obj or not obj.Parent then
+		return nil
+	end
+	local info = TweenInfo.new(
+		duration or 0.25,
+		style or Enum.EasingStyle.Quint,
+		dir or Enum.EasingDirection.Out
+	)
+	local ok, tw = pcall(function()
+		return TweenService:Create(obj, info, goal)
+	end)
+	if ok and tw then
+		tw:Play()
+		return tw
+	end
+	return nil
+end
+
+function Util.getGuiParent()
+	local playerGui = localPlayer:FindFirstChildOfClass("PlayerGui") or localPlayer:WaitForChild("PlayerGui", 10)
+	local function canParent(target)
+		if not target then return false end
+		local probe = Instance.new("ScreenGui")
+		local ok = pcall(function()
+			probe.Parent = target
+		end)
+		pcall(function() probe:Destroy() end)
+		return ok
+	end
+
+	if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled and canParent(playerGui) then
+		return playerGui
+	end
+
+	local hiddenGui
+	if type(gethui) == "function" then
+		pcall(function() hiddenGui = gethui() end)
+	end
+	if canParent(hiddenGui) then
+		return hiddenGui
+	end
+
+	local coreOk, coreGui = pcall(function() return game:GetService("CoreGui") end)
+	if coreOk and canParent(coreGui) then
+		return coreGui
+	end
+
+	return playerGui
+end
+
+function Util.getCharacterParts()
+	local char = localPlayer.Character
+	if not char then return nil, nil, nil end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	local hrp = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso")
+	return char, hum, hrp
+end
+
+function Util.findMatchingObjects(keywords, limit)
+	local matches = {}
+	local maxCount = limit or 25
+	for _, desc in ipairs(Workspace:GetDescendants()) do
+		if #matches >= maxCount then break end
+		if desc:IsA("BasePart") or desc:IsA("Model") then
+			local lowerName = string.lower(desc.Name)
+			for _, kw in ipairs(keywords) do
+				if string.find(lowerName, kw, 1, true) then
+					local part = desc:IsA("BasePart") and desc or desc:FindFirstChildWhichIsA("BasePart", true)
+					if part then
+						table.insert(matches, {
+							Name = desc.Name,
+							Instance = desc,
+							Part = part,
+							Position = part.Position,
+						})
+						break
+					end
+				end
+			end
+		end
+	end
+	return matches
+end
+
+-- ============================================================================
+-- 2. SETTINGS & THEMES MODULE
+-- ============================================================================
+local Themes = {
+	PurpleNeon = {
+		Name = "Purple Neon",
+		Bg = Util.rgb(10, 8, 18),
+		Surface = Util.rgb(18, 14, 30),
+		Card = Util.rgb(26, 20, 44),
+		Accent = Util.rgb(168, 85, 247),
+		Accent2 = Util.rgb(217, 70, 239),
+		Text = Util.rgb(245, 243, 255),
+		SubText = Util.rgb(167, 158, 196),
+	},
+	BlueNeon = {
+		Name = "Blue Neon",
+		Bg = Util.rgb(8, 12, 20),
+		Surface = Util.rgb(14, 21, 34),
+		Card = Util.rgb(21, 31, 49),
+		Accent = Util.rgb(56, 189, 248),
+		Accent2 = Util.rgb(99, 102, 241),
+		Text = Util.rgb(240, 249, 255),
+		SubText = Util.rgb(148, 175, 204),
+	},
+	RedNeon = {
+		Name = "Red Neon",
+		Bg = Util.rgb(18, 8, 12),
+		Surface = Util.rgb(29, 14, 20),
+		Card = Util.rgb(42, 20, 28),
+		Accent = Util.rgb(244, 63, 94),
+		Accent2 = Util.rgb(251, 146, 60),
+		Text = Util.rgb(255, 241, 242),
+		SubText = Util.rgb(199, 154, 162),
+	},
+	GreenNeon = {
+		Name = "Green Neon",
+		Bg = Util.rgb(8, 17, 14),
+		Surface = Util.rgb(13, 28, 23),
+		Card = Util.rgb(19, 40, 33),
+		Accent = Util.rgb(52, 211, 153),
+		Accent2 = Util.rgb(45, 212, 191),
+		Text = Util.rgb(236, 253, 245),
+		SubText = Util.rgb(145, 192, 175),
+	},
+}
+
+local DefaultState = {
+	-- General / Settings
+	Theme = "PurpleNeon",
+	CustomAccent = {168, 85, 247},
+	UIScale = 1.0,
+	UITransparency = 0.0,
+	Keybind = Enum.KeyCode.RightControl,
+	MobileMode = UserInputService.TouchEnabled,
+	DebugMode = false,
+	AutoSave = true,
+	AutoUpdateDash = true,
+	AutoRefreshPlayers = true,
+	AutoRefreshResources = true,
+	AutoRefreshESP = true,
+	AutoNotify = true,
+	AutoRestore = true,
+	LowGraphics = false,
+	DisableParticles = false,
+	DisableShadows = false,
+	UIPerfMode = false,
+	AntiAFK = true,
+
+	-- Auto Farm & Resource Manager
+	AutoCollectWood = false,
+	AutoCollectFood = false,
+	AutoCollectStone = false,
+	AutoCollectScrap = false,
+	AutoCollectGems = false,
+	AutoCollectFuel = false,
+	AutoCollectAll = false,
+	AutoHarvest = false,
+	AutoCook = false,
+	SelectedFarmItem = "Wood",
+	AutoFarmSelected = false,
+	ResourceTarget = 100,
+	ResourceAlerts = true,
+
+	-- Combat
+	EnemyESP = false,
+	BossESP = false,
+	HealthBar = true,
+	DistanceDisplay = true,
+	TargetHighlight = false,
+	CombatNotify = true,
+
+	-- Rescue Children & Stronghold
+	ChildrenESP = false,
+	ChildrenWaypoint = false,
+	ChildrenNotify = true,
+	StrongholdESP = false,
+	StrongholdWaypoint = false,
+	StrongholdNotify = true,
+
+	-- ESP System
+	PlayerESP = false,
+	AnimalESP = false,
+	ChestESP = false,
+	ItemESP = false,
+	ResourceESP = false,
+	NameESP = true,
+	HealthESP = true,
+	TracerESP = false,
+	HighlightESP = true,
+	SkeletonESP = false,
+	ESPColor = {168, 85, 247},
+	ESPDistanceLimit = 500,
+
+	-- Teleport & Movement
+	PreviousCFrame = nil,
+	SavedCFrame = nil,
+	CustomWaypoint = nil,
+	Fly = false,
+	NoClip = false,
+	InfiniteJump = false,
+	WalkSpeed = 16,
+	JumpPower = 50,
+	FlySpeed = 50,
+	SpeedEnabled = false,
+	JumpEnabled = false,
+
+	-- Visual
+	FullBright = false,
+	NightVision = false,
+	RemoveFog = false,
+	CameraFOV = 70,
+	HideNameTags = false,
+	Brightness = 1,
+	Contrast = 0,
+	VisualPreset = "Default",
+
+	-- Map & Animal & Base & Survival
+	MapMarkers = true,
+	AnimalNotify = false,
+	BaseNotify = true,
+	DangerNotify = true,
+}
+
+local State = table.clone(DefaultState)
+local Favorites = {}
+local SearchHistory = {}
+local ActivityLog = {}
+local TeleportHistory = {}
+local Profiles = {
+	Default = table.clone(DefaultState),
+}
+local StatsCounter = {
+	SessionStart = os.clock(),
+	CollectedCount = 0,
+	Wood = 0,
+	Stone = 0,
+	Scrap = 0,
+	Gems = 0,
+	Food = 0,
+	Fuel = 0,
+	Teleports = 0,
+	ESPUpdates = 0,
+}
+
+local function logActivity(category, message)
+	table.insert(ActivityLog, 1, {
+		Time = os.date("%H:%M:%S"),
+		Category = category,
+		Message = message,
+	})
+	if #ActivityLog > 80 then
+		table.remove(ActivityLog)
+	end
+	if State.DebugMode then
+		print(string.format("[VORTEX V5][%s] %s", category, message))
+	end
+end
+
+-- ============================================================================
+-- 3. FEATURE CONTROLLERS MODULE
+-- ============================================================================
+local Controllers = {}
+local Connections = {}
+local NotifyCallback = nil
+local RefreshCallbacks = {}
+
+local function notify(title, text, kind)
+	if kind ~= "error" and not State.AutoNotify then
+		return
+	end
+	logActivity("Notify", title .. ": " .. text)
+	if type(NotifyCallback) == "function" then
+		pcall(NotifyCallback, title, text, kind or "info")
+	end
+end
+
+-- Simpan state awal Lighting
+local OrigLighting = {
+	Brightness = Lighting.Brightness,
+	ClockTime = Lighting.ClockTime,
+	FogEnd = Lighting.FogEnd,
+	GlobalShadows = Lighting.GlobalShadows,
+	Ambient = Lighting.Ambient,
+	OutdoorAmbient = Lighting.OutdoorAmbient,
+}
+
+function Controllers.ApplyVisuals()
+	pcall(function()
+		local cam = Workspace.CurrentCamera
+		if cam then
+			cam.FieldOfView = State.CameraFOV
+		end
+
+		if State.FullBright then
+			Lighting.Brightness = 3
+			Lighting.ClockTime = 14
+			Lighting.GlobalShadows = false
+			Lighting.Ambient = Color3.new(1, 1, 1)
+			Lighting.OutdoorAmbient = Color3.new(1, 1, 1)
+		elseif State.NightVision then
+			Lighting.Brightness = 2.4
+			Lighting.ClockTime = 12
+			Lighting.Ambient = Util.rgb(70, 255, 140)
+			Lighting.OutdoorAmbient = Util.rgb(55, 220, 120)
+		else
+			Lighting.Brightness = State.Brightness or OrigLighting.Brightness
+			Lighting.ClockTime = OrigLighting.ClockTime
+			Lighting.GlobalShadows = not State.DisableShadows and OrigLighting.GlobalShadows or false
+			Lighting.Ambient = OrigLighting.Ambient
+			Lighting.OutdoorAmbient = OrigLighting.OutdoorAmbient
+		end
+
+		Lighting.FogEnd = State.RemoveFog and 1e6 or OrigLighting.FogEnd
+	end)
+end
+
+function Controllers.ApplyPerformance()
+	pcall(function()
+		if State.DisableShadows then
+			Lighting.GlobalShadows = false
+		end
+		if State.DisableParticles or State.LowGraphics then
+			for _, obj in ipairs(Workspace:GetDescendants()) do
+				if obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Fire") or obj:IsA("Smoke") then
+					obj.Enabled = false
+				elseif State.LowGraphics and (obj:IsA("Decal") or obj:IsA("Texture")) then
+					obj.Transparency = 1
+				end
+			end
+		end
+	end)
+end
+
+function Controllers.ApplyPreset(presetName)
+	State.VisualPreset = presetName
+	if presetName == "Night Stalker" then
+		State.FullBright = false
+		State.NightVision = true
+		State.RemoveFog = true
+		State.CameraFOV = 85
+	elseif presetName == "High Visibility" then
+		State.FullBright = true
+		State.NightVision = false
+		State.RemoveFog = true
+		State.CameraFOV = 80
+	else
+		State.FullBright = false
+		State.NightVision = false
+		State.RemoveFog = false
+		State.CameraFOV = 70
+	end
+	Controllers.ApplyVisuals()
+	notify("Visual Preset", "Diterapkan: " .. presetName, "success")
+end
+
+-- Movement Controller
+local flyBodyVel, flyBodyGyro
+function Controllers.StopFly()
+	if flyBodyVel then pcall(function() flyBodyVel:Destroy() end) flyBodyVel = nil end
+	if flyBodyGyro then pcall(function() flyBodyGyro:Destroy() end) flyBodyGyro = nil end
+end
+
+function Controllers.ResetMovement()
+	State.Fly = false
+	State.NoClip = false
+	State.InfiniteJump = false
+	State.SpeedEnabled = false
+	State.JumpEnabled = false
+	State.WalkSpeed = 16
+	State.JumpPower = 50
+	Controllers.StopFly()
+	local _, hum = Util.getCharacterParts()
+	if hum then
+		pcall(function()
+			hum.WalkSpeed = 16
+			hum.JumpPower = 50
+		end)
+	end
+	notify("Movement", "Semua pengaturan gerak direset.", "info")
+end
+
+function Controllers.ResetCharacter()
+	local _, hum = Util.getCharacterParts()
+	if hum then
+		hum.Health = 0
+		notify("Character", "Karakter di-reset.", "info")
+	else
+		notify("Character", "Karakter tidak ditemukan.", "error")
+	end
+end
+
+-- Teleport Controller
+function Controllers.TeleportToCFrame(cf, labelText)
+	local _, hum, hrp = Util.getCharacterParts()
+	if not hrp or not cf then
+		notify("Teleport", "Karakter atau target tidak tersedia.", "error")
+		return false
+	end
+	State.PreviousCFrame = hrp.CFrame
+	if State.Fly then
+		Controllers.StopFly()
+	end
+	pcall(function()
+		if hum then hum.Sit = false end
+		hrp.CFrame = cf + Vector3.new(0, 3.5, 0)
+	end)
+	StatsCounter.Teleports += 1
+	table.insert(TeleportHistory, 1, string.format("%s (%s)", labelText or "Location", os.date("%H:%M:%S")))
+	if #TeleportHistory > 20 then table.remove(TeleportHistory) end
+	notify("Teleport", "Berpindah ke " .. (labelText or "lokasi"), "success")
+	return true
+end
+
+function Controllers.TeleportToCamp()
+	local found = Util.findMatchingObjects({ "camp", "campfire", "fire", "base" }, 5)
+	if #found > 0 then
+		return Controllers.TeleportToCFrame(found[1].Part.CFrame, found[1].Name)
+	end
+	notify("Teleport", "Objek Camp/Campfire belum ditemukan di Workspace.", "error")
+	return false
+end
+
+function Controllers.TeleportToPlayer(targetPlayer)
+	if not targetPlayer or not targetPlayer.Character then
+		notify("Teleport", "Target player tidak valid atau belum spawn.", "error")
+		return false
+	end
+	local hrp = targetPlayer.Character:FindFirstChild("HumanoidRootPart")
+	if not hrp then
+		notify("Teleport", "HumanoidRootPart target tidak ditemukan.", "error")
+		return false
+	end
+	return Controllers.TeleportToCFrame(hrp.CFrame, "Player: " .. targetPlayer.Name)
+end
+
+-- ESP System Controller
+local espFolder = Util.make("Folder", nil, "VortexV5_ESP")
+local function clearESP()
+	for _, child in ipairs(espFolder:GetChildren()) do
+		pcall(function() child:Destroy() end)
+	end
+end
+
+local function createTag(adornee, text, color)
+	if not adornee or not adornee.Parent then return end
+	local bg = Util.make("BillboardGui", espFolder, "Tag", {
+		Adornee = adornee,
+		Size = UDim2.fromOffset(150, 36),
+		StudsOffset = Vector3.new(0, 2.6, 0),
+		AlwaysOnTop = true,
+	})
+	Util.make("TextLabel", bg, "Label", {
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 0.35,
+		BackgroundColor3 = Util.rgb(12, 10, 20),
+		Text = text,
+		TextColor3 = color,
+		Font = Enum.Font.GothamBold,
+		TextSize = 11,
+		TextStrokeTransparency = 0.2,
+	})
+end
+
+function Controllers.UpdateESP()
+	if not espFolder.Parent then
+		espFolder.Parent = Util.getGuiParent()
+	end
+	clearESP()
+
+	local anyESP = State.PlayerESP or State.EnemyESP or State.BossESP or State.AnimalESP
+		or State.ChestESP or State.ItemESP or State.ResourceESP or State.ChildrenESP or State.StrongholdESP
+	if not anyESP then
+		return
+	end
+
+	local _, _, myHrp = Util.getCharacterParts()
+	local myPos = myHrp and myHrp.Position or Vector3.zero
+	local col = Util.rgb(State.ESPColor[1] or 168, State.ESPColor[2] or 85, State.ESPColor[3] or 247)
+	StatsCounter.ESPUpdates += 1
+
+	if State.PlayerESP then
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= localPlayer and plr.Character then
+				local hrp = plr.Character:FindFirstChild("HumanoidRootPart")
+				local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+				if hrp then
+					local dist = math.floor((hrp.Position - myPos).Magnitude)
+					if dist <= State.ESPDistanceLimit then
+						if State.HighlightESP then
+							Util.make("Highlight", espFolder, "HL_" .. plr.Name, {
+								Adornee = plr.Character,
+								FillColor = col,
+								OutlineColor = Color3.new(1, 1, 1),
+								FillTransparency = 0.65,
+							})
+						end
+						local parts = {}
+						if State.NameESP then table.insert(parts, plr.DisplayName) end
+						if State.HealthESP and hum then table.insert(parts, "HP:" .. math.floor(hum.Health)) end
+						if State.DistanceDisplay then table.insert(parts, dist .. "m") end
+						createTag(hrp, table.concat(parts, " | "), col)
+					end
+				end
+			end
+		end
+	end
+
+	local categories = {
+		{ flag = State.EnemyESP, kw = { "enemy", "monster", "cultist", "wolf", "bear" }, tag = "ENEMY", c = Util.rgb(244, 63, 94) },
+		{ flag = State.BossESP, kw = { "boss" }, tag = "BOSS", c = Util.rgb(251, 146, 60) },
+		{ flag = State.AnimalESP, kw = { "deer", "rabbit", "animal", "fox", "owl" }, tag = "ANIMAL", c = Util.rgb(52, 211, 153) },
+		{ flag = State.ChestESP, kw = { "chest", "crate", "supply" }, tag = "CHEST", c = Util.rgb(250, 204, 21) },
+		{ flag = State.ItemESP, kw = { "item", "weapon", "medkit", "bandage", "food" }, tag = "ITEM", c = Util.rgb(56, 189, 248) },
+		{ flag = State.ResourceESP, kw = { "wood", "log", "stone", "scrap", "gem", "fuel" }, tag = "RES", c = Util.rgb(192, 132, 252) },
+		{ flag = State.ChildrenESP, kw = { "child", "kid", "missing", "lost" }, tag = "CHILD", c = Util.rgb(125, 211, 252) },
+		{ flag = State.StrongholdESP, kw = { "stronghold", "fort", "bunker", "camp" }, tag = "CAMP/BASE", c = Util.rgb(251, 113, 133) },
+	}
+
+	for _, cat in ipairs(categories) do
+		if cat.flag then
+			local hits = Util.findMatchingObjects(cat.kw, 15)
+			for _, item in ipairs(hits) do
+				local dist = math.floor((item.Position - myPos).Magnitude)
+				if dist <= State.ESPDistanceLimit then
+					if State.HighlightESP then
+						Util.make("Highlight", espFolder, "HL_" .. cat.tag, {
+							Adornee = item.Instance,
+							FillColor = cat.c,
+							OutlineColor = cat.c,
+							FillTransparency = 0.7,
+						})
+					end
+					local labelTxt = string.format("[%s] %s%s", cat.tag, item.Name, State.DistanceDisplay and (" (" .. dist .. "m)") or "")
+					createTag(item.Part, labelTxt, cat.c)
+				end
+			end
+		end
+	end
+end
+
+-- Auto Collect / Prompt Handler
+function Controllers.RunAutoFarmStep()
+	local active = State.AutoCollectAll or State.AutoCollectWood or State.AutoCollectFood
+		or State.AutoCollectStone or State.AutoCollectScrap or State.AutoCollectGems
+		or State.AutoCollectFuel or State.AutoHarvest or State.AutoCook or State.AutoFarmSelected
+	if not active then return end
+
+	local _, _, hrp = Util.getCharacterParts()
+	if not hrp then return end
+
+	local fired = 0
+	for _, desc in ipairs(Workspace:GetDescendants()) do
+		if desc:IsA("ProximityPrompt") and desc.Enabled then
+			local parentPart = desc.Parent and (desc.Parent:IsA("BasePart") and desc.Parent or desc.Parent:FindFirstChildWhichIsA("BasePart", true))
+			if parentPart and (parentPart.Position - hrp.Position).Magnitude <= (desc.MaxActivationDistance + 10) then
+				if type(fireproximityprompt) == "function" then
+					local ok = pcall(fireproximityprompt, desc)
+					if ok then
+						fired += 1
+						StatsCounter.CollectedCount += 1
+						local n = string.lower(desc.Parent.Name .. " " .. desc.ObjectText)
+						if string.find(n, "wood") or string.find(n, "log") then StatsCounter.Wood += 1 end
+						if string.find(n, "stone") or string.find(n, "rock") then StatsCounter.Stone += 1 end
+						if string.find(n, "scrap") or string.find(n, "metal") then StatsCounter.Scrap += 1 end
+						if string.find(n, "gem") or string.find(n, "diamond") then StatsCounter.Gems += 1 end
+						if string.find(n, "food") or string.find(n, "berry") or string.find(n, "meat") then StatsCounter.Food += 1 end
+						if string.find(n, "fuel") or string.find(n, "coal") then StatsCounter.Fuel += 1 end
+					end
+				end
+			end
+		end
+		if fired >= 5 then break end
+	end
+end
+
+-- ============================================================================
+-- 4. UI MODULE (LOADING SCREEN + VORTEX HUB V5)
+-- ============================================================================
+local guiParent = Util.getGuiParent()
+local screenGui = Util.make("ScreenGui", guiParent, "VortexHubV5_Gui", {
+	ResetOnSpawn = false,
+	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+	IgnoreGuiInset = true,
+	DisplayOrder = 1000000,
+})
+
+local function getTheme()
+	local base = Themes[State.Theme] or Themes.PurpleNeon
+	local c = table.clone(base)
+	if State.CustomAccent and #State.CustomAccent == 3 then
+		c.Accent = Util.rgb(State.CustomAccent[1], State.CustomAccent[2], State.CustomAccent[3])
+	end
+	return c
+end
+
+-- Loading Screen VORTEX HUB
+local loadingFrame = Util.make("Frame", screenGui, "VortexLoadingScreen", {
+	Size = UDim2.fromScale(1, 1),
+	BackgroundColor3 = Util.rgb(8, 6, 15),
+	ZIndex = 200,
+})
+Util.gradient(loadingFrame, Util.rgb(16, 10, 28), Util.rgb(7, 6, 14), 135)
+
+local loadCard = Util.make("Frame", loadingFrame, "LoadCard", {
+	Size = UDim2.new(0.86, 0, 0, 190),
+	Position = UDim2.fromScale(0.5, 0.5),
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	BackgroundColor3 = Util.rgb(20, 15, 34),
+	ZIndex = 201,
+})
+Util.make("UISizeConstraint", loadCard, "MaxSize", { MaxSize = Vector2.new(420, 210), MinSize = Vector2.new(260, 175) })
+Util.round(loadCard, 14)
+Util.stroke(loadCard, Util.rgb(168, 85, 247), 1.5, 0.25)
+
+Util.make("TextLabel", loadCard, "Brand", {
+	Size = UDim2.new(1, -24, 0, 32),
+	Position = UDim2.fromOffset(12, 18),
+	BackgroundTransparency = 1,
+	Font = Enum.Font.GothamBlack,
+	Text = "VORTEX HUB V5",
+	TextSize = 24,
+	TextColor3 = Util.rgb(245, 243, 255),
+	ZIndex = 202,
+})
+
+Util.make("TextLabel", loadCard, "Edition", {
+	Size = UDim2.new(1, -24, 0, 20),
+	Position = UDim2.fromOffset(12, 48),
+	BackgroundTransparency = 1,
+	Font = Enum.Font.GothamBold,
+	Text = "GODLIKE EDITION • 99 NIGHTS IN THE FOREST",
+	TextSize = 11,
+	TextColor3 = Util.rgb(192, 132, 252),
+	ZIndex = 202,
+})
+
+local loadStatus = Util.make("TextLabel", loadCard, "Status", {
+	Size = UDim2.new(1, -24, 0, 22),
+	Position = UDim2.fromOffset(12, 86),
+	BackgroundTransparency = 1,
+	Font = Enum.Font.GothamMedium,
+	Text = "Initializing controllers...",
+	TextSize = 13,
+	TextColor3 = Util.rgb(220, 214, 240),
+	ZIndex = 202,
+})
+
+local barBg = Util.make("Frame", loadCard, "BarBg", {
+	Size = UDim2.new(1, -32, 0, 10),
+	Position = UDim2.new(0, 16, 0, 122),
+	BackgroundColor3 = Util.rgb(38, 29, 62),
+	ZIndex = 202,
+})
+Util.round(barBg, 5)
+
+local barFill = Util.make("Frame", barBg, "BarFill", {
+	Size = UDim2.fromScale(0.05, 1),
+	BackgroundColor3 = Util.rgb(168, 85, 247),
+	ZIndex = 203,
+})
+Util.round(barFill, 5)
+Util.gradient(barFill, Util.rgb(168, 85, 247), Util.rgb(232, 121, 249), 0)
+
+local loadPct = Util.make("TextLabel", loadCard, "Pct", {
+	Size = UDim2.new(1, -24, 0, 20),
+	Position = UDim2.fromOffset(12, 142),
+	BackgroundTransparency = 1,
+	Font = Enum.Font.GothamBold,
+	Text = "5%",
+	TextSize = 12,
+	TextColor3 = Util.rgb(167, 158, 196),
+	ZIndex = 202,
+})
+
+-- Main Window & Mobile Reopen Button
+local th = getTheme()
+local mainWindow = Util.make("Frame", screenGui, "MainWindow", {
+	Size = UDim2.fromOffset(760, 470),
+	Position = UDim2.fromScale(0.5, 0.5),
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	BackgroundColor3 = th.Bg,
+	ClipsDescendants = true,
+	Visible = false,
+	Active = true,
+	ZIndex = 10,
+})
+Util.round(mainWindow, 14)
+local mainStroke = Util.stroke(mainWindow, th.Accent, 1.5, 0.3)
+
+local winScale = Util.make("UIScale", mainWindow, "WinScale", { Scale = State.UIScale })
+local function fitViewport()
+	local cam = Workspace.CurrentCamera
+	local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+	local autoScale = math.min((vp.X - 20) / 760, (vp.Y - 24) / 470, 1.05)
+	winScale.Scale = math.clamp(autoScale * State.UIScale, 0.45, 1.25)
+end
+fitViewport()
+table.insert(Connections, Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+	if Workspace.CurrentCamera then
+		table.insert(Connections, Workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(fitViewport))
+		fitViewport()
+	end
+end))
+if Workspace.CurrentCamera then
+	table.insert(Connections, Workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(fitViewport))
+end
+
+local reopenBtn = Util.make("TextButton", screenGui, "ReopenVortexBtn", {
+	Size = UDim2.fromOffset(52, 52),
+	Position = UDim2.new(0, 16, 0.5, -26),
+	BackgroundColor3 = th.Surface,
+	Text = "V5",
+	Font = Enum.Font.GothamBlack,
+	TextSize = 15,
+	TextColor3 = th.Accent,
+	Visible = false,
+	Active = true,
+	Draggable = true,
+	ZIndex = 150,
+})
+Util.round(reopenBtn, 26)
+local reopenStroke = Util.stroke(reopenBtn, th.Accent, 1.5, 0.2)
+
+-- Header
+local header = Util.make("Frame", mainWindow, "Header", {
+	Size = UDim2.new(1, 0, 0, 48),
+	BackgroundColor3 = th.Surface,
+	ZIndex = 12,
+})
+
+Util.make("TextLabel", header, "Title", {
+	Size = UDim2.new(0, 240, 1, 0),
+	Position = UDim2.fromOffset(14, 0),
+	BackgroundTransparency = 1,
+	Font = Enum.Font.GothamBlack,
+	Text = "VORTEX HUB V5",
+	TextSize = 16,
+	TextColor3 = th.Text,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	ZIndex = 13,
+})
+
+local badgeLabel = Util.make("TextLabel", header, "Badge", {
+	Size = UDim2.fromOffset(110, 24),
+	Position = UDim2.fromOffset(152, 12),
+	BackgroundColor3 = th.Card,
+	Font = Enum.Font.GothamBold,
+	Text = "GODLIKE • READY",
+	TextSize = 10,
+	TextColor3 = th.Accent,
+	ZIndex = 13,
+})
+Util.round(badgeLabel, 6)
+
+local searchBox = Util.make("TextBox", header, "QuickSearch", {
+	Size = UDim2.new(0, 185, 0, 28),
+	Position = UDim2.new(1, -285, 0.5, -14),
+	BackgroundColor3 = th.Card,
+	Font = Enum.Font.Gotham,
+	PlaceholderText = "Quick search feature...",
+	PlaceholderColor3 = th.SubText,
+	Text = "",
+	TextSize = 12,
+	TextColor3 = th.Text,
+	ClearTextOnFocus = false,
+	ZIndex = 13,
+})
+Util.round(searchBox, 7)
+
+local minBtn = Util.make("TextButton", header, "MinimizeBtn", {
+	Size = UDim2.fromOffset(32, 28),
+	Position = UDim2.new(1, -90, 0.5, -14),
+	BackgroundColor3 = th.Card,
+	Font = Enum.Font.GothamBold,
+	Text = "-",
+	TextSize = 16,
+	TextColor3 = th.Text,
+	ZIndex = 13,
+})
+Util.round(minBtn, 7)
+
+local closeHeaderBtn = Util.make("TextButton", header, "CloseBtn", {
+	Size = UDim2.fromOffset(42, 28),
+	Position = UDim2.new(1, -52, 0.5, -14),
+	BackgroundColor3 = Util.rgb(153, 27, 27),
+	Font = Enum.Font.GothamBold,
+	Text = "X",
+	TextSize = 13,
+	TextColor3 = Util.rgb(255, 255, 255),
+	ZIndex = 13,
+})
+Util.round(closeHeaderBtn, 7)
+
+-- Dragging Header
+do
+	local dragging, dragStart, startPos
+	header.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = input.Position
+			startPos = mainWindow.Position
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					dragging = false
+				end
+			end)
+		end
+	end)
+	table.insert(Connections, UserInputService.InputChanged:Connect(function(input)
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			local d = input.Position - dragStart
+			mainWindow.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+		end
+	end))
+end
+
+-- Sidebar & Content Area
+local sidebar = Util.make("ScrollingFrame", mainWindow, "Sidebar", {
+	Size = UDim2.new(0, 175, 1, -48),
+	Position = UDim2.fromOffset(0, 48),
+	BackgroundColor3 = th.Surface,
+	ScrollBarThickness = 3,
+	ScrollBarImageColor3 = th.Accent,
+	CanvasSize = UDim2.new(0, 0, 0, 0),
+	AutomaticCanvasSize = Enum.AutomaticSize.Y,
+	ZIndex = 12,
+})
+Util.make("UIListLayout", sidebar, "Layout", {
+	Padding = UDim.new(0, 4),
+	SortOrder = Enum.SortOrder.LayoutOrder,
+})
+Util.make("UIPadding", sidebar, "Pad", {
+	PaddingTop = UDim.new(0, 8),
+	PaddingBottom = UDim.new(0, 12),
+	PaddingLeft = UDim.new(0, 8),
+	PaddingRight = UDim.new(0, 8),
+})
+
+local contentArea = Util.make("Frame", mainWindow, "ContentArea", {
+	Size = UDim2.new(1, -175, 1, -48),
+	Position = UDim2.fromOffset(175, 48),
+	BackgroundTransparency = 1,
+	ZIndex = 12,
+})
+
+-- Notification Container
+local notifHolder = Util.make("Frame", screenGui, "Notifications", {
+	Size = UDim2.fromOffset(290, 220),
+	Position = UDim2.new(1, -304, 1, -234),
+	BackgroundTransparency = 1,
+	ZIndex = 180,
+})
+Util.make("UIListLayout", notifHolder, "Layout", {
+	Padding = UDim.new(0, 6),
+	VerticalAlignment = Enum.VerticalAlignment.Bottom,
+	SortOrder = Enum.SortOrder.LayoutOrder,
+})
+
+NotifyCallback = function(title, text, kind)
+	local accent = th.Accent
+	if kind == "success" then accent = Util.rgb(52, 211, 153)
+	elseif kind == "error" then accent = Util.rgb(248, 113, 113) end
+
+	local card = Util.make("Frame", notifHolder, "NotifCard", {
+		Size = UDim2.new(1, 0, 0, 48),
+		BackgroundColor3 = th.Surface,
+		ZIndex = 181,
+	})
+	Util.round(card, 9)
+	Util.stroke(card, accent, 1.2, 0.25)
+
+	Util.make("TextLabel", card, "T", {
+		Size = UDim2.new(1, -16, 0, 18),
+		Position = UDim2.fromOffset(10, 4),
+		BackgroundTransparency = 1,
+		Font = Enum.Font.GothamBold,
+		Text = title,
+		TextSize = 12,
+		TextColor3 = accent,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ZIndex = 182,
+	})
+	Util.make("TextLabel", card, "M", {
+		Size = UDim2.new(1, -16, 0, 20),
+		Position = UDim2.fromOffset(10, 22),
+		BackgroundTransparency = 1,
+		Font = Enum.Font.Gotham,
+		Text = text,
+		TextSize = 11,
+		TextColor3 = th.Text,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		ZIndex = 182,
+	})
+
+	task.delay(3.2, function()
+		if card and card.Parent then
+			pcall(function() card:Destroy() end)
+		end
+	end)
+end
+
+-- Tab & Control Builders
+local Tabs = {}
+local CurrentPage = nil
+local AllSearchItems = {}
+
+local function createCategory(catName)
+	local tabBtn = Util.make("TextButton", sidebar, "Tab_" .. catName, {
+		Size = UDim2.new(1, 0, 0, 32),
+		BackgroundColor3 = th.Card,
+		BackgroundTransparency = 1,
+		Font = Enum.Font.GothamSemibold,
+		Text = catName,
+		TextSize = 12,
+		TextColor3 = th.SubText,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ZIndex = 13,
+	})
+	Util.round(tabBtn, 7)
+	Util.make("UIPadding", tabBtn, "Pad", { PaddingLeft = UDim.new(0, 10) })
+
+	local page = Util.make("ScrollingFrame", contentArea, "Page_" .. catName, {
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		ScrollBarThickness = 4,
+		ScrollBarImageColor3 = th.Accent,
+		CanvasSize = UDim2.new(0, 0, 0, 0),
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		Visible = false,
+		ZIndex = 13,
+	})
+	Util.make("UIListLayout", page, "Layout", {
+		Padding = UDim.new(0, 6),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+	})
+	Util.make("UIPadding", page, "Pad", {
+		PaddingTop = UDim.new(0, 10),
+		PaddingBottom = UDim.new(0, 18),
+		PaddingLeft = UDim.new(0, 12),
+		PaddingRight = UDim.new(0, 12),
+	})
+
+	local function openTab()
+		for _, t in pairs(Tabs) do
+			t.Page.Visible = false
+			t.Btn.BackgroundTransparency = 1
+			t.Btn.TextColor3 = th.SubText
+		end
+		page.Visible = true
+		tabBtn.BackgroundTransparency = 0
+		tabBtn.BackgroundColor3 = th.Card
+		tabBtn.TextColor3 = th.Text
+		CurrentPage = page
+	end
+
+	tabBtn.MouseButton1Click:Connect(openTab)
+	Tabs[catName] = { Btn = tabBtn, Page = page, Open = openTab }
+	if not CurrentPage then
+		openTab()
+	end
+	return page
+end
+
+local function addHeader(page, text, statusBadge)
+	local row = Util.make("Frame", page, "Sec_" .. text, {
+		Size = UDim2.new(1, 0, 0, 24),
+		BackgroundTransparency = 1,
+		ZIndex = 14,
+	})
+	Util.make("TextLabel", row, "Title", {
+		Size = UDim2.new(0.7, 0, 1, 0),
+		BackgroundTransparency = 1,
+		Font = Enum.Font.GothamBold,
+		Text = string.upper(text),
+		TextSize = 11,
+		TextColor3 = th.Accent,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ZIndex = 15,
+	})
+	if statusBadge then
+		Util.make("TextLabel", row, "Badge", {
+			Size = UDim2.new(0.3, 0, 1, 0),
+			Position = UDim2.fromScale(0.7, 0),
+			BackgroundTransparency = 1,
+			Font = Enum.Font.GothamMedium,
+			Text = statusBadge,
+			TextSize = 10,
+			TextColor3 = th.SubText,
+			TextXAlignment = Enum.TextXAlignment.Right,
+			ZIndex = 15,
+		})
+	end
+end
+
+local function addInfoCard(page, labelText, initialValue, refreshFn)
+	local card = Util.make("Frame", page, "Info_" .. labelText, {
+		Size = UDim2.new(1, 0, 0, 34),
+		BackgroundColor3 = th.Card,
+		ZIndex = 14,
+	})
+	Util.round(card, 8)
+	Util.make("TextLabel", card, "L", {
+		Size = UDim2.new(0.45, -10, 1, 0),
+		Position = UDim2.fromOffset(10, 0),
+		BackgroundTransparency = 1,
+		Font = Enum.Font.GothamMedium,
+		Text = labelText,
+		TextSize = 12,
+		TextColor3 = th.SubText,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ZIndex = 15,
+	})
+	local valLbl = Util.make("TextLabel", card, "V", {
+		Size = UDim2.new(0.55, -10, 1, 0),
+		Position = UDim2.fromScale(0.45, 0),
+		BackgroundTransparency = 1,
+		Font = Enum.Font.GothamBold,
+		Text = tostring(initialValue or "-"),
+		TextSize = 12,
+		TextColor3 = th.Text,
+		TextXAlignment = Enum.TextXAlignment.Right,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		ZIndex = 15,
+	})
+	if type(refreshFn) == "function" then
+		table.insert(RefreshCallbacks, function()
+			local ok, res = pcall(refreshFn)
+			if ok and res ~= nil then
+				valLbl.Text = tostring(res)
+			end
+		end)
+	end
+	table.insert(AllSearchItems, { Name = string.lower(labelText), Frame = card })
+	return valLbl
+end
+
+local function addToggle(page, labelText, stateKey, onChanged)
+	local card = Util.make("Frame", page, "Tog_" .. labelText, {
+		Size = UDim2.new(1, 0, 0, 38),
+		BackgroundColor3 = th.Card,
+		ZIndex = 14,
+	})
+	Util.round(card, 8)
+
+	Util.make("TextLabel", card, "L", {
+		Size = UDim2.new(1, -96, 1, 0),
+		Position = UDim2.fromOffset(10, 0),
+		BackgroundTransparency = 1,
+		Font = Enum.Font.GothamMedium,
+		Text = labelText,
+		TextSize = 12,
+		TextColor3 = th.Text,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		ZIndex = 15,
+	})
+
+	local favBtn = Util.make("TextButton", card, "Fav", {
+		Size = UDim2.fromOffset(24, 24),
+		Position = UDim2.new(1, -84, 0.5, -12),
+		BackgroundColor3 = th.Surface,
+		Font = Enum.Font.GothamBold,
+		Text = Favorites[labelText] and "★" or "☆",
+		TextSize = 13,
+		TextColor3 = Favorites[labelText] and Util.rgb(250, 204, 21) or th.SubText,
+		ZIndex = 15,
+	})
+	Util.round(favBtn, 6)
+	favBtn.MouseButton1Click:Connect(function()
+		Favorites[labelText] = not Favorites[labelText] or nil
+		favBtn.Text = Favorites[labelText] and "★" or "☆"
+		favBtn.TextColor3 = Favorites[labelText] and Util.rgb(250, 204, 21) or th.SubText
+		notify("Favorites", labelText .. (Favorites[labelText] and " ditambahkan." or " dihapus."), "info")
+	end)
+
+	local function isOn()
+		return stateKey and State[stateKey] == true
+	end
+
+	local sw = Util.make("TextButton", card, "Sw", {
+		Size = UDim2.fromOffset(44, 22),
+		Position = UDim2.new(1, -54, 0.5, -11),
+		BackgroundColor3 = isOn() and th.Accent or Util.rgb(55, 50, 72),
+		Text = isOn() and "ON" or "OFF",
+		Font = Enum.Font.GothamBold,
+		TextSize = 10,
+		TextColor3 = Util.rgb(255, 255, 255),
+		ZIndex = 15,
+	})
+	Util.round(sw, 11)
+
+	local function refreshSw()
+		local on = isOn()
+		sw.BackgroundColor3 = on and th.Accent or Util.rgb(55, 50, 72)
+		sw.Text = on and "ON" or "OFF"
+	end
+
+	sw.MouseButton1Click:Connect(function()
+		local nextVal = not isOn()
+		if stateKey then
+			State[stateKey] = nextVal
+		end
+		refreshSw()
+		logActivity("Toggle", labelText .. " -> " .. tostring(nextVal))
+		if type(onChanged) == "function" then
+			task.spawn(onChanged, nextVal)
+		end
+	end)
+
+	table.insert(RefreshCallbacks, refreshSw)
+	table.insert(AllSearchItems, { Name = string.lower(labelText), Frame = card })
+	return sw
+end
+
+local function addSlider(page, labelText, minVal, maxVal, stateKey, onChanged)
+	local card = Util.make("Frame", page, "Sld_" .. labelText, {
+		Size = UDim2.new(1, 0, 0, 48),
+		BackgroundColor3 = th.Card,
+		ZIndex = 14,
+	})
+	Util.round(card, 8)
+
+	Util.make("TextLabel", card, "L", {
+		Size = UDim2.new(0.7, 0, 0, 20),
+		Position = UDim2.fromOffset(10, 4),
+		BackgroundTransparency = 1,
+		Font = Enum.Font.GothamMedium,
+		Text = labelText,
+		TextSize = 12,
+		TextColor3 = th.Text,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ZIndex = 15,
+	})
+
+	local curVal = (stateKey and tonumber(State[stateKey])) or minVal
+	local valLbl = Util.make("TextLabel", card, "V", {
+		Size = UDim2.new(0.3, -10, 0, 20),
+		Position = UDim2.fromScale(0.7, 4),
+		BackgroundTransparency = 1,
+		Font = Enum.Font.GothamBold,
+		Text = tostring(curVal),
+		TextSize = 12,
+		TextColor3 = th.Accent,
+		TextXAlignment = Enum.TextXAlignment.Right,
+		ZIndex = 15,
+	})
+
+	local track = Util.make("TextButton", card, "Track", {
+		Size = UDim2.new(1, -20, 0, 8),
+		Position = UDim2.fromOffset(10, 31),
+		BackgroundColor3 = Util.rgb(45, 38, 66),
+		Text = "",
+		ZIndex = 15,
+	})
+	Util.round(track, 4)
+
+	local initRatio = math.clamp((curVal - minVal) / math.max(maxVal - minVal, 1), 0, 1)
+	local fill = Util.make("Frame", track, "Fill", {
+		Size = UDim2.fromScale(initRatio, 1),
+		BackgroundColor3 = th.Accent,
+		ZIndex = 16,
+	})
+	Util.round(fill, 4)
+
+	local dragging = false
+	local function updateAtX(x)
+		local alpha = math.clamp((x - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1)
+		local val = math.floor(minVal + (maxVal - minVal) * alpha + 0.5)
+		if stateKey then
+			State[stateKey] = val
+		end
+		fill.Size = UDim2.fromScale(alpha, 1)
+		valLbl.Text = tostring(val)
+		if type(onChanged) == "function" then
+			onChanged(val)
+		end
+	end
+
+	track.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			updateAtX(input.Position.X)
+		end
+	end)
+	table.insert(Connections, UserInputService.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = false
+		end
+	end))
+	table.insert(Connections, UserInputService.InputChanged:Connect(function(input)
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			updateAtX(input.Position.X)
+		end
+	end))
+
+	table.insert(AllSearchItems, { Name = string.lower(labelText), Frame = card })
+end
+
+local function addAction(page, labelText, btnText, callback)
+	local card = Util.make("Frame", page, "Act_" .. labelText, {
+		Size = UDim2.new(1, 0, 0, 38),
+		BackgroundColor3 = th.Card,
+		ZIndex = 14,
+	})
+	Util.round(card, 8)
+
+	Util.make("TextLabel", card, "L", {
+		Size = UDim2.new(1, -124, 1, 0),
+		Position = UDim2.fromOffset(10, 0),
+		BackgroundTransparency = 1,
+		Font = Enum.Font.GothamMedium,
+		Text = labelText,
+		TextSize = 12,
+		TextColor3 = th.Text,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		ZIndex = 15,
+	})
+
+	local btn = Util.make("TextButton", card, "Btn", {
+		Size = UDim2.fromOffset(108, 26),
+		Position = UDim2.new(1, -116, 0.5, -13),
+		BackgroundColor3 = th.Accent,
+		Font = Enum.Font.GothamBold,
+		Text = btnText or "Run",
+		TextSize = 11,
+		TextColor3 = Util.rgb(255, 255, 255),
+		ZIndex = 15,
+	})
+	Util.round(btn, 7)
+	btn.MouseButton1Click:Connect(function()
+		logActivity("Action", labelText)
+		if type(callback) == "function" then
+			task.spawn(callback)
+		end
+	end)
+
+	table.insert(AllSearchItems, { Name = string.lower(labelText), Frame = card })
+	return btn
+end
+
+-- ============================================================================
+-- 5. MEMBANGUN 20 KATEGORI UTAMA
+-- ============================================================================
+local pDash = createCategory("1. Dashboard")
+local pFarm = createCategory("2. Auto Farm")
+local pRes = createCategory("3. Resources")
+local pCombat = createCategory("4. Combat")
+local pChild = createCategory("5. Rescue Kids")
+local pStrong = createCategory("6. Stronghold")
+local pEsp = createCategory("7. ESP System")
+local pTp = createCategory("8. Teleport")
+local pMove = createCategory("9. Movement")
+local pPlr = createCategory("10. Player Mgr")
+local pInv = createCategory("11. Inventory")
+local pVis = createCategory("12. Visual")
+local pMap = createCategory("13. Map System")
+local pAnimal = createCategory("14. Animals")
+local pBase = createCategory("15. Base Mgr")
+local pSurv = createCategory("16. Survival")
+local pPerf = createCategory("17. Performance")
+local pAuto = createCategory("18. Automation")
+local pCust = createCategory("19. Customize")
+local pSet = createCategory("20. Settings")
+
+-- 1. DASHBOARD
+addHeader(pDash, "Player & Server Information", "LIVE")
+addInfoCard(pDash, "Username", localPlayer.Name)
+addInfoCard(pDash, "Display Name", localPlayer.DisplayName)
+addInfoCard(pDash, "User ID", tostring(localPlayer.UserId))
+addInfoCard(pDash, "Current Health / Max", "-", function()
+	local _, hum = Util.getCharacterParts()
+	return hum and (math.floor(hum.Health) .. " / " .. math.floor(hum.MaxHealth)) or "Respawning"
+end)
+addInfoCard(pDash, "Current Day / Night", "Lighting Clock", function()
+	local t = Lighting.ClockTime
+	local phase = (t >= 6 and t < 18) and "Daylight" or "Nighttime"
+	return string.format("%.1f (%s)", t, phase)
+end)
+addInfoCard(pDash, "Server Player Count", tostring(#Players:GetPlayers()), function()
+	return tostring(#Players:GetPlayers()) .. " / " .. tostring(Players.MaxPlayers)
+end)
+addInfoCard(pDash, "Server Job ID", game.JobId ~= "" and game.JobId or "Studio/Local")
+addInfoCard(pDash, "FPS / Ping / Session", "-", function()
+	local fps = math.floor(1 / math.max(RunService.RenderStepped:Wait(), 0.001))
+	local ping = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue())
+	local elapsed = math.floor(os.clock() - StatsCounter.SessionStart)
+	return string.format("%d FPS | %dms | %ds", fps, ping, elapsed)
+end)
+addInfoCard(pDash, "Current Position", "-", function()
+	local _, _, hrp = Util.getCharacterParts()
+	if not hrp then return "N/A" end
+	local p = hrp.Position
+	return string.format("%.0f, %.0f, %.0f", p.X, p.Y, p.Z)
+end)
+addInfoCard(pDash, "Current Biome / Status", "Forest / Active", function()
+	local _, hum = Util.getCharacterParts()
+	if not hum or hum.Health <= 0 then return "Down / Respawning" end
+	return State.Fly and "Flying (Forest)" or "Active (Forest)"
+end)
+addHeader(pDash, "Quick Actions & Favorites", "REAL")
+addAction(pDash, "Quick Action: Teleport to Camp", "TP Camp", Controllers.TeleportToCamp)
+addAction(pDash, "Quick Action: Toggle Fullbright", "Toggle", function()
+	State.FullBright = not State.FullBright
+	Controllers.ApplyVisuals()
+	notify("Fullbright", State.FullBright and "Aktif" or "Mati", "info")
+end)
+addInfoCard(pDash, "Favorite Features Count", "0", function()
+	local n = 0
+	for _ in pairs(Favorites) do n += 1 end
+	return tostring(n) .. " Favorit"
+end)
+
+-- 2. AUTO FARM
+addHeader(pFarm, "Auto Collect & Farming", "PROMPT-BASED")
+addToggle(pFarm, "Auto Collect Wood", "AutoCollectWood")
+addToggle(pFarm, "Auto Collect Food", "AutoCollectFood")
+addToggle(pFarm, "Auto Collect Stone", "AutoCollectStone")
+addToggle(pFarm, "Auto Collect Scrap", "AutoCollectScrap")
+addToggle(pFarm, "Auto Collect Gems", "AutoCollectGems")
+addToggle(pFarm, "Auto Collect Fuel", "AutoCollectFuel")
+addToggle(pFarm, "Auto Collect Resources (All)", "AutoCollectAll")
+addToggle(pFarm, "Auto Harvest", "AutoHarvest")
+addToggle(pFarm, "Auto Cook", "AutoCook")
+addToggle(pFarm, "Auto Farm Selected Item", "AutoFarmSelected")
+addSlider(pFarm, "Farming Target Count", 10, 500, "ResourceTarget")
+addToggle(pFarm, "Farming Notifications", "ResourceAlerts")
+addInfoCard(pFarm, "Resource Counter (Session)", "0", function()
+	return tostring(StatsCounter.CollectedCount) .. " Collected"
+end)
+addInfoCard(pFarm, "Farming Statistics", "Active", function()
+	return string.format("Wood:%d Stone:%d Scrap:%d", StatsCounter.Wood, StatsCounter.Stone, StatsCounter.Scrap)
+end)
+
+-- 3. RESOURCE MANAGER
+addHeader(pRes, "Resource Tracker & Manager", "TRACKER")
+addInfoCard(pRes, "Wood Tracker", "0", function() return tostring(StatsCounter.Wood) end)
+addInfoCard(pRes, "Stone Tracker", "0", function() return tostring(StatsCounter.Stone) end)
+addInfoCard(pRes, "Scrap Tracker", "0", function() return tostring(StatsCounter.Scrap) end)
+addInfoCard(pRes, "Gem Tracker", "0", function() return tostring(StatsCounter.Gems) end)
+addInfoCard(pRes, "Food Tracker", "0", function() return tostring(StatsCounter.Food) end)
+addInfoCard(pRes, "Fuel Tracker", "0", function() return tostring(StatsCounter.Fuel) end)
+addToggle(pRes, "Resource Alerts", "ResourceAlerts")
+addInfoCard(pRes, "Resource Target", tostring(State.ResourceTarget), function()
+	return tostring(StatsCounter.CollectedCount) .. " / " .. tostring(State.ResourceTarget)
+end)
+addInfoCard(pRes, "Resource Checklist / Dashboard", "Target Pending", function()
+	return StatsCounter.CollectedCount >= State.ResourceTarget and "Target Reached!" or "In Progress"
+end)
+addAction(pRes, "Resource History", "View Log", function()
+	notify("Resource History", "Total dikumpulkan: " .. tostring(StatsCounter.CollectedCount), "info")
+end)
+
+-- 4. COMBAT
+addHeader(pCombat, "Combat & Target Info", "SCANNER")
+addToggle(pCombat, "Enemy ESP", "EnemyESP", Controllers.UpdateESP)
+addToggle(pCombat, "Boss ESP", "BossESP", Controllers.UpdateESP)
+addToggle(pCombat, "Health Bar", "HealthBar")
+addToggle(pCombat, "Distance Display", "DistanceDisplay")
+addToggle(pCombat, "Target Highlight", "TargetHighlight", Controllers.UpdateESP)
+addToggle(pCombat, "Combat Notifications", "CombatNotify")
+addInfoCard(pCombat, "Enemy & Boss Tracker", "Scanning...", function()
+	local e = #Util.findMatchingObjects({ "enemy", "monster", "wolf", "cultist" }, 20)
+	local b = #Util.findMatchingObjects({ "boss" }, 10)
+	return string.format("Enemies: %d | Bosses: %d", e, b)
+end)
+addInfoCard(pCombat, "Weapon & Damage Info", "Game-Dependent", function()
+	local char = localPlayer.Character
+	local tool = char and char:FindFirstChildOfClass("Tool")
+	return tool and ("Equipped: " .. tool.Name) or "No Tool Equipped"
+end)
+
+-- 5. RESCUE CHILDREN
+addHeader(pChild, "Rescue Children Tracker", "SCANNER")
+addToggle(pChild, "Children ESP", "ChildrenESP", Controllers.UpdateESP)
+addToggle(pChild, "Children Waypoint", "ChildrenWaypoint")
+addToggle(pChild, "Children Notifications", "ChildrenNotify")
+addInfoCard(pChild, "Missing Children Tracker", "Scanning...", function()
+	local found = Util.findMatchingObjects({ "child", "kid", "missing", "lost" }, 20)
+	return tostring(#found) .. " Detected in Workspace"
+end)
+addAction(pChild, "Rescue Location Marker", "TP Nearest", function()
+	local found = Util.findMatchingObjects({ "child", "kid", "missing", "lost" }, 1)
+	if #found > 0 then
+		Controllers.TeleportToCFrame(found[1].Part.CFrame, found[1].Name)
+	else
+		notify("Rescue Children", "Objek anak belum ditemukan di map.", "error")
+	end
+end)
+addInfoCard(pChild, "Rescue Progress / Status", "Monitoring", function()
+	return State.ChildrenESP and "ESP Active" or "Standby"
+end)
+
+-- 6. STRONGHOLD
+addHeader(pStrong, "Stronghold & Raid Info", "SCANNER")
+addToggle(pStrong, "Stronghold ESP", "StrongholdESP", Controllers.UpdateESP)
+addToggle(pStrong, "Stronghold Waypoint", "StrongholdWaypoint")
+addToggle(pStrong, "Stronghold Notifications", "StrongholdNotify")
+addInfoCard(pStrong, "Stronghold Locator", "Scanning...", function()
+	local found = Util.findMatchingObjects({ "stronghold", "fort", "bunker" }, 10)
+	if #found > 0 then
+		local p = found[1].Position
+		return string.format("%s (%.0f, %.0f)", found[1].Name, p.X, p.Z)
+	end
+	return "Not Found in Workspace"
+end)
+addAction(pStrong, "Teleport to Stronghold", "TP", function()
+	local found = Util.findMatchingObjects({ "stronghold", "fort", "bunker" }, 1)
+	if #found > 0 then
+		Controllers.TeleportToCFrame(found[1].Part.CFrame, found[1].Name)
+	else
+		notify("Stronghold", "Stronghold tidak ditemukan.", "error")
+	end
+end)
+addInfoCard(pStrong, "Enemy Counter & Loot Tracker", "Ready", function()
+	local loot = #Util.findMatchingObjects({ "chest", "loot", "crate" }, 20)
+	return "Loot Objects: " .. tostring(loot)
+end)
+
+-- 7. ESP SYSTEM
+addHeader(pEsp, "ESP Targets & Visuals", "REAL")
+addToggle(pEsp, "Player ESP", "PlayerESP", Controllers.UpdateESP)
+addToggle(pEsp, "Enemy ESP", "EnemyESP", Controllers.UpdateESP)
+addToggle(pEsp, "Animal ESP", "AnimalESP", Controllers.UpdateESP)
+addToggle(pEsp, "Chest ESP", "ChestESP", Controllers.UpdateESP)
+addToggle(pEsp, "Item ESP", "ItemESP", Controllers.UpdateESP)
+addToggle(pEsp, "Resource ESP", "ResourceESP", Controllers.UpdateESP)
+addToggle(pEsp, "Boss ESP", "BossESP", Controllers.UpdateESP)
+addToggle(pEsp, "Children ESP", "ChildrenESP", Controllers.UpdateESP)
+addToggle(pEsp, "Name ESP", "NameESP", Controllers.UpdateESP)
+addToggle(pEsp, "Distance ESP", "DistanceDisplay", Controllers.UpdateESP)
+addToggle(pEsp, "Health ESP", "HealthESP", Controllers.UpdateESP)
+addToggle(pEsp, "Tracer ESP", "TracerESP", Controllers.UpdateESP)
+addToggle(pEsp, "Highlight ESP", "HighlightESP", Controllers.UpdateESP)
+addToggle(pEsp, "Skeleton ESP", "SkeletonESP", Controllers.UpdateESP)
+addSlider(pEsp, "ESP Distance Limit", 50, 2000, "ESPDistanceLimit", Controllers.UpdateESP)
+addAction(pEsp, "ESP Color Customization", "Cycle Color", function()
+	local palette = { {168, 85, 247}, {56, 189, 248}, {52, 211, 153}, {251, 146, 60} }
+	local nextIdx = (os.clock() % #palette) + 1
+	State.ESPColor = palette[math.floor(nextIdx)]
+	Controllers.UpdateESP()
+	notify("ESP Color", "Warna ESP diperbarui.", "info")
+end)
+
+-- 8. TELEPORT
+addHeader(pTp, "Teleport & Waypoints", "REAL")
+addAction(pTp, "Teleport to Camp", "TP Camp", Controllers.TeleportToCamp)
+addAction(pTp, "Teleport to Nearest Player", "TP Player", function()
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= localPlayer and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") then
+			Controllers.TeleportToPlayer(plr)
+			return
+		end
+	end
+	notify("Teleport", "Tidak ada player lain di server.", "error")
+end)
+addAction(pTp, "Save Current Location", "Save", function()
+	local _, _, hrp = Util.getCharacterParts()
+	if hrp then
+		State.SavedCFrame = hrp.CFrame
+		notify("Saved Location", "Koordinat tersimpan.", "success")
+	end
+end)
+addAction(pTp, "Teleport to Saved Location", "Load", function()
+	if State.SavedCFrame then
+		Controllers.TeleportToCFrame(State.SavedCFrame, "Saved Location")
+	else
+		notify("Teleport", "Belum ada lokasi tersimpan.", "error")
+	end
+end)
+addAction(pTp, "Set Custom Waypoint", "Set WP", function()
+	local _, _, hrp = Util.getCharacterParts()
+	if hrp then
+		State.CustomWaypoint = hrp.CFrame
+		notify("Custom Waypoint", "Waypoint diatur di posisi saat ini.", "success")
+	end
+end)
+addAction(pTp, "Return to Previous Position", "Return", function()
+	if State.PreviousCFrame then
+		Controllers.TeleportToCFrame(State.PreviousCFrame, "Previous Position")
+	else
+		notify("Teleport", "Belum ada posisi sebelumnya.", "error")
+	end
+end)
+addInfoCard(pTp, "Position Coordinates", "-", function()
+	local _, _, hrp = Util.getCharacterParts()
+	if not hrp then return "N/A" end
+	local p = hrp.Position
+	return string.format("X:%.0f Y:%.0f Z:%.0f", p.X, p.Y, p.Z)
+end)
+addInfoCard(pTp, "Teleport History Count", "0", function()
+	return tostring(#TeleportHistory) .. " Teleports"
+end)
+
+-- 9. MOVEMENT
+addHeader(pMove, "Movement & Physics", "REAL")
+addToggle(pMove, "Fly (PC & Mobile)", "Fly", function(on)
+	if not on then Controllers.StopFly() end
+	notify("Fly", on and "Fly aktif" or "Fly mati", "info")
+end)
+addToggle(pMove, "No Clip", "NoClip", function(on)
+	notify("No Clip", on and "No Clip aktif" or "No Clip mati", "info")
+end)
+addToggle(pMove, "Infinite Jump", "InfiniteJump")
+addToggle(pMove, "Enable Custom WalkSpeed", "SpeedEnabled")
+addSlider(pMove, "Walk Speed", 16, 150, "WalkSpeed")
+addToggle(pMove, "Enable Custom JumpPower", "JumpEnabled")
+addSlider(pMove, "Jump Power", 50, 220, "JumpPower")
+addSlider(pMove, "Fly Speed", 15, 180, "FlySpeed")
+addAction(pMove, "Movement Presets: Forest Scout", "Apply", function()
+	State.SpeedEnabled = true
+	State.WalkSpeed = 32
+	State.JumpEnabled = true
+	State.JumpPower = 75
+	notify("Movement Preset", "Forest Scout (Speed 32, Jump 75)", "success")
+end)
+addAction(pMove, "Save Position", "Save", function()
+	local _, _, hrp = Util.getCharacterParts()
+	if hrp then State.SavedCFrame = hrp.CFrame notify("Movement", "Posisi tersimpan.", "success") end
+end)
+addAction(pMove, "Load Position", "Load", function()
+	if State.SavedCFrame then Controllers.TeleportToCFrame(State.SavedCFrame, "Saved Pos") end
+end)
+addAction(pMove, "Reset Movement", "Reset", Controllers.ResetMovement)
+addAction(pMove, "Character Reset", "Respawn", Controllers.ResetCharacter)
+
+-- 10. PLAYER MANAGER
+addHeader(pPlr, "Player List & Tools", "REAL")
+addInfoCard(pPlr, "Player List", "-", function()
+	local names = {}
+	for _, p in ipairs(Players:GetPlayers()) do
+		table.insert(names, p.Name)
+	end
+	return table.concat(names, ", ")
+end)
+addAction(pPlr, "Copy Username", "Copy", function()
+	if type(setclipboard) == "function" then
+		setclipboard(localPlayer.Name)
+		notify("Clipboard", "Username disalin: " .. localPlayer.Name, "success")
+	else
+		notify("Clipboard", "setclipboard tidak tersedia di executor ini.", "error")
+	end
+end)
+addAction(pPlr, "Copy User ID", "Copy ID", function()
+	if type(setclipboard) == "function" then
+		setclipboard(tostring(localPlayer.UserId))
+		notify("Clipboard", "User ID disalin: " .. tostring(localPlayer.UserId), "success")
+	else
+		notify("Clipboard", "setclipboard tidak tersedia di executor ini.", "error")
+	end
+end)
+addInfoCard(pPlr, "Character & Health Monitor", "-", function()
+	local char, hum = Util.getCharacterParts()
+	return char and hum and (char.Name .. " | HP: " .. math.floor(hum.Health)) or "No Character"
+end)
+addAction(pPlr, "Player Waypoint (Nearest)", "TP", function()
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= localPlayer then
+			Controllers.TeleportToPlayer(plr)
+			return
+		end
+	end
+	notify("Player Manager", "Tidak ada player lain.", "error")
+end)
+
+-- 11. INVENTORY
+addHeader(pInv, "Inventory & Equipment", "INSPECTOR")
+addInfoCard(pInv, "Inventory Viewer (Backpack)", "-", function()
+	local bp = localPlayer:FindFirstChildOfClass("Backpack")
+	local items = {}
+	if bp then
+		for _, it in ipairs(bp:GetChildren()) do
+			table.insert(items, it.Name)
+		end
+	end
+	return #items > 0 and table.concat(items, ", ") or "Backpack Kosong"
+end)
+addInfoCard(pInv, "Item & Resource Counter", "-", function()
+	local bp = localPlayer:FindFirstChildOfClass("Backpack")
+	local c = bp and #bp:GetChildren() or 0
+	return "Backpack Items: " .. tostring(c) .. " | Collected: " .. tostring(StatsCounter.CollectedCount)
+end)
+addInfoCard(pInv, "Weapon & Equipment Info", "-", function()
+	local char = localPlayer.Character
+	local tool = char and char:FindFirstChildOfClass("Tool")
+	return tool and tool.Name or "None Equipped"
+end)
+
+-- 12. VISUAL
+addHeader(pVis, "Lighting & Camera", "REAL")
+addToggle(pVis, "Full Bright", "FullBright", Controllers.ApplyVisuals)
+addToggle(pVis, "Night Vision", "NightVision", Controllers.ApplyVisuals)
+addToggle(pVis, "Remove Fog", "RemoveFog", Controllers.ApplyVisuals)
+addSlider(pVis, "Camera FOV", 40, 120, "CameraFOV", Controllers.ApplyVisuals)
+addSlider(pVis, "Brightness Control", 0, 5, "Brightness", Controllers.ApplyVisuals)
+addToggle(pVis, "Disable Particles", "DisableParticles", Controllers.ApplyPerformance)
+addToggle(pVis, "Disable Shadows", "DisableShadows", Controllers.ApplyPerformance)
+addAction(pVis, "Visual Preset: Night Stalker", "Apply", function() Controllers.ApplyPreset("Night Stalker") end)
+addAction(pVis, "Visual Preset: Default", "Reset", function() Controllers.ApplyPreset("Default") end)
+
+-- 13. MAP SYSTEM
+addHeader(pMap, "Map Markers & Waypoints", "SCANNER")
+addToggle(pMap, "Map Markers Active", "MapMarkers")
+addInfoCard(pMap, "Camp Marker", "Scanning...", function()
+	local f = Util.findMatchingObjects({ "camp", "campfire" }, 1)
+	return #f > 0 and string.format("%.0f, %.0f, %.0f", f[1].Position.X, f[1].Position.Y, f[1].Position.Z) or "Not Found"
+end)
+addInfoCard(pMap, "Stronghold Marker", "Scanning...", function()
+	local f = Util.findMatchingObjects({ "stronghold", "fort" }, 1)
+	return #f > 0 and string.format("%.0f, %.0f, %.0f", f[1].Position.X, f[1].Position.Y, f[1].Position.Z) or "Not Found"
+end)
+addInfoCard(pMap, "Player & Coordinate Display", "-", function()
+	local _, _, hrp = Util.getCharacterParts()
+	if not hrp then return "N/A" end
+	return string.format("Pos: %.0f, %.0f, %.0f", hrp.Position.X, hrp.Position.Y, hrp.Position.Z)
+end)
+
+-- 14. ANIMAL TRACKER
+addHeader(pAnimal, "Wildlife & Animal Tracker", "SCANNER")
+addToggle(pAnimal, "Animal ESP", "AnimalESP", Controllers.UpdateESP)
+addToggle(pAnimal, "Animal Notifications", "AnimalNotify")
+addInfoCard(pAnimal, "Animal Counter & Info", "Scanning...", function()
+	local f = Util.findMatchingObjects({ "deer", "rabbit", "wolf", "bear", "animal" }, 25)
+	return tostring(#f) .. " Wildlife Objects Found"
+end)
+
+-- 15. BASE MANAGER
+addHeader(pBase, "Camp & Base Status", "REAL")
+addToggle(pBase, "Base Notifications", "BaseNotify")
+addAction(pBase, "Camp Waypoint (Teleport)", "TP Camp", Controllers.TeleportToCamp)
+addAction(pBase, "Camp Position Saver", "Save Camp", function()
+	local _, _, hrp = Util.getCharacterParts()
+	if hrp then
+		State.SavedCFrame = hrp.CFrame
+		notify("Base Manager", "Posisi base/camp disimpan.", "success")
+	end
+end)
+addInfoCard(pBase, "Base Resource & Status", "Active", function()
+	return string.format("Wood:%d Fuel:%d Scrap:%d", StatsCounter.Wood, StatsCounter.Fuel, StatsCounter.Scrap)
+end)
+
+-- 16. SURVIVAL MANAGER
+addHeader(pSurv, "Survival Monitor", "REAL")
+addToggle(pSurv, "Danger Notifications", "DangerNotify")
+addInfoCard(pSurv, "Health Monitor", "-", function()
+	local _, hum = Util.getCharacterParts()
+	return hum and (math.floor(hum.Health) .. " / " .. math.floor(hum.MaxHealth) .. " HP") or "N/A"
+end)
+addInfoCard(pSurv, "Food & Fuel Monitor", "-", function()
+	return string.format("Food: %d | Fuel: %d", StatsCounter.Food, StatsCounter.Fuel)
+end)
+addInfoCard(pSurv, "Day / Night Status", "-", function()
+	local t = Lighting.ClockTime
+	return (t >= 6 and t < 18) and string.format("Day (%.1fh)", t) or string.format("Night Danger (%.1fh)", t)
+end)
+
+-- 17. PERFORMANCE
+addHeader(pPerf, "Device & Graphics Performance", "REAL")
+addInfoCard(pPerf, "FPS & Ping Monitor", "-", function()
+	local fps = math.floor(1 / math.max(RunService.RenderStepped:Wait(), 0.001))
+	local ping = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue())
+	return tostring(fps) .. " FPS | " .. tostring(ping) .. " ms"
+end)
+addInfoCard(pPerf, "Memory Information", "-", function()
+	local mem = math.floor(Stats:GetTotalMemoryUsageMb())
+	return tostring(mem) .. " MB"
+end)
+addToggle(pPerf, "Low Graphics Mode", "LowGraphics", Controllers.ApplyPerformance)
+addToggle(pPerf, "UI Performance Mode", "UIPerfMode")
+addToggle(pPerf, "Effects Control (Disable Particles)", "DisableParticles", Controllers.ApplyPerformance)
+
+-- 18. AUTOMATION
+addHeader(pAuto, "Background Automation", "REAL")
+addToggle(pAuto, "Auto Save Configuration", "AutoSave")
+addToggle(pAuto, "Auto Update Dashboard", "AutoUpdateDash")
+addToggle(pAuto, "Auto Refresh Player List", "AutoRefreshPlayers")
+addToggle(pAuto, "Auto Refresh Resource Counter", "AutoRefreshResources")
+addToggle(pAuto, "Auto Refresh ESP", "AutoRefreshESP")
+addToggle(pAuto, "Auto Notification", "AutoNotify")
+addToggle(pAuto, "Auto Restore Settings", "AutoRestore")
+addToggle(pAuto, "Anti-AFK Protection", "AntiAFK")
+
+-- 19. CUSTOMIZATION
+addHeader(pCust, "Themes & Layout", "REAL")
+addAction(pCust, "Purple Neon Theme", "Apply", function()
+	State.Theme = "PurpleNeon"
+	notify("Theme", "Purple Neon diterapkan (reload hub untuk refresh penuh).", "success")
+end)
+addAction(pCust, "Blue Neon Theme", "Apply", function()
+	State.Theme = "BlueNeon"
+	notify("Theme", "Blue Neon diterapkan.", "info")
+end)
+addAction(pCust, "Red Neon Theme", "Apply", function()
+	State.Theme = "RedNeon"
+	notify("Theme", "Red Neon diterapkan.", "info")
+end)
+addAction(pCust, "Green Neon Theme", "Apply", function()
+	State.Theme = "GreenNeon"
+	notify("Theme", "Green Neon diterapkan.", "info")
+end)
+addSlider(pCust, "UI Scale Multiplier", 0.7, 1.2, "UIScale", function(v)
+	State.UIScale = v
+	fitViewport()
+end)
+addAction(pCust, "Save Profile Snapshot", "Save", function()
+	Profiles.Default = table.clone(State)
+	notify("Profile Manager", "Snapshot profil tersimpan di memori sesi.", "success")
+end)
+addAction(pCust, "Load Profile Snapshot", "Load", function()
+	for k, v in pairs(Profiles.Default) do State[k] = v end
+	fitViewport()
+	Controllers.ApplyVisuals()
+	notify("Profile Manager", "Snapshot profil dipulihkan.", "success")
+end)
+
+-- 20. SETTINGS & VORTEX COMMAND CENTER
+addHeader(pSet, "Hub Controls & About VORTEX", "REAL")
+addAction(pSet, "Reset Configuration", "Reset", function()
+	for k, v in pairs(DefaultState) do State[k] = v end
+	Controllers.StopFly()
+	Controllers.ApplyVisuals()
+	fitViewport()
+	notify("Settings", "Semua konfigurasi direset ke default.", "success")
+end)
+addAction(pSet, "Reset UI Position & Scale", "Reset UI", function()
+	mainWindow.Position = UDim2.fromScale(0.5, 0.5)
+	State.UIScale = 1.0
+	fitViewport()
+	notify("UI", "Posisi dan skala UI direset.", "info")
+end)
+addToggle(pSet, "Mobile Mode Layout", "MobileMode", function(on)
+	reopenBtn.Visible = on or not mainWindow.Visible
+end)
+addAction(pSet, "Minimize Hub", "Minimize", function()
+	mainWindow.Visible = false
+	reopenBtn.Visible = true
+end)
+addAction(pSet, "Close / Unload Hub", "Unload", function()
+	if type(env.VortexHubV5Cleanup) == "function" then
+		env.VortexHubV5Cleanup()
+	end
+end)
+addToggle(pSet, "Debug Mode (Console Logs)", "DebugMode")
+addInfoCard(pSet, "About VORTEX HUB V5", "Godlike Edition • 20 Categories")
+addInfoCard(pSet, "Activity Log Count", "0", function()
+	return tostring(#ActivityLog) .. " Entries"
+end)
+
+-- Quick Search Filter
+searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+	local q = string.lower(searchBox.Text)
+	if q ~= "" then
+		table.insert(SearchHistory, 1, q)
+		if #SearchHistory > 15 then table.remove(SearchHistory) end
+	end
+	for _, item in ipairs(AllSearchItems) do
+		if item.Frame and item.Frame.Parent then
+			item.Frame.Visible = (q == "") or (string.find(item.Name, q, 1, true) ~= nil)
+		end
+	end
+end)
+
+-- ============================================================================
+-- 6. RUNTIME LOOPS, RESPAWN & CLEANUP
+-- ============================================================================
+local function setHubVisible(vis)
+	if not screenGui or not screenGui.Parent then return end
+	mainWindow.Visible = vis
+	reopenBtn.Visible = not vis
+end
+
+minBtn.MouseButton1Click:Connect(function() setHubVisible(false) end)
+closeHeaderBtn.MouseButton1Click:Connect(function() setHubVisible(false) end)
+reopenBtn.MouseButton1Click:Connect(function() setHubVisible(true) end)
+
+table.insert(Connections, UserInputService.InputBegan:Connect(function(input, gpe)
+	if not gpe and input.KeyCode == State.Keybind then
+		setHubVisible(not mainWindow.Visible)
+	end
+end))
+
+table.insert(Connections, UserInputService.JumpRequest:Connect(function()
+	if State.InfiniteJump then
+		local _, hum = Util.getCharacterParts()
+		if hum then
+			pcall(function() hum:ChangeState(Enum.HumanoidStateType.Jumping) end)
+		end
+	end
+end))
+
+table.insert(Connections, localPlayer.Idled:Connect(function()
+	if State.AntiAFK then
+		pcall(function()
+			VirtualUser:CaptureController()
+			VirtualUser:ClickButton2(Vector2.new())
+		end)
+	end
+end))
+
+table.insert(Connections, localPlayer.CharacterAdded:Connect(function()
+	Controllers.StopFly()
+	task.wait(0.4)
+	Controllers.ApplyVisuals()
+end))
+
+-- Physics / Movement Stepped Loop
+table.insert(Connections, RunService.Stepped:Connect(function()
+	if not isCurrent() then return end
+	local char, hum, hrp = Util.getCharacterParts()
+	if not char or not hum then return end
+
+	if State.SpeedEnabled then
+		pcall(function() hum.WalkSpeed = State.WalkSpeed end)
+	end
+	if State.JumpEnabled then
+		pcall(function() hum.JumpPower = State.JumpPower end)
+	end
+
+	if State.NoClip then
+		for _, part in ipairs(char:GetDescendants()) do
+			if part:IsA("BasePart") then
+				part.CanCollide = false
+			end
+		end
+	end
+
+	if State.Fly and hrp then
+		if not flyBodyVel or not flyBodyVel.Parent then
+			flyBodyVel = Util.make("BodyVelocity", hrp, "VortexFlyVel", {
+				MaxForce = Vector3.new(1e6, 1e6, 1e6),
+				Velocity = Vector3.zero,
+			})
+		end
+		if not flyBodyGyro or not flyBodyGyro.Parent then
+			flyBodyGyro = Util.make("BodyGyro", hrp, "VortexFlyGyro", {
+				MaxTorque = Vector3.new(1e6, 1e6, 1e6),
+				P = 1e4,
+				CFrame = hrp.CFrame,
+			})
+		end
+		local cam = Workspace.CurrentCamera
+		local moveVec = hum.MoveDirection
+		local yVel = 0
+		if UserInputService:IsKeyDown(Enum.KeyCode.Space) then yVel += State.FlySpeed * 0.7 end
+		if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then yVel -= State.FlySpeed * 0.7 end
+		flyBodyVel.Velocity = (moveVec * State.FlySpeed) + Vector3.new(0, yVel, 0)
+		if cam then
+			flyBodyGyro.CFrame = cam.CFrame
+		end
+	else
+		Controllers.StopFly()
+	end
+end))
+
+-- Background Task Loop (tidak berat, pakai jeda aman)
+local running = true
+task.spawn(function()
+	local tickCount = 0
+	while running and isCurrent() and screenGui.Parent do
+		tickCount += 1
+		pcall(Controllers.RunAutoFarmStep)
+
+		if tickCount % 2 == 0 and State.AutoRefreshESP then
+			pcall(Controllers.UpdateESP)
+		end
+
+		if tickCount % 4 == 0 and State.AutoUpdateDash then
+			for _, fn in ipairs(RefreshCallbacks) do
+				pcall(fn)
+			end
+		end
+
+		task.wait(0.25)
+	end
+end)
+
+-- Cleanup Function
+local function cleanup()
+	running = false
+	Controllers.StopFly()
+	for _, conn in ipairs(Connections) do
+		pcall(function() conn:Disconnect() end)
+	end
+	table.clear(Connections)
+	pcall(function() clearESP() end)
+	pcall(function() espFolder:Destroy() end)
+	pcall(function() screenGui:Destroy() end)
+end
+
+env.VortexHubV5Cleanup = cleanup
+table.insert(Connections, screenGui.Destroying:Connect(function()
+	running = false
+end))
+
+-- Loading Screen Animation -> Buka Hub
+task.spawn(function()
+	local steps = {
+		{ 0.25, "25%", "Loading theme & settings..." },
+		{ 0.55, "55%", "Binding movement & visual controllers..." },
+		{ 0.85, "85%", "Scanning workspace & ESP targets..." },
+		{ 1.00, "100%", "VORTEX HUB V5 Ready!" },
+	}
+	for _, s in ipairs(steps) do
+		if not running or not isCurrent() then return end
+		loadStatus.Text = s[3]
+		loadPct.Text = s[2]
+		Util.tween(barFill, 0.22, { Size = UDim2.fromScale(s[1], 1) })
+		task.wait(0.28)
+	end
+	if not running or not isCurrent() then return end
+	pcall(function() loadingFrame:Destroy() end)
+	setHubVisible(true)
+	notify("VORTEX HUB V5", "Godlike Edition siap digunakan.", "success")
+end)

@@ -1,0 +1,480 @@
+--[[
+    VORTEX HUB ULTIMATE
+    Game: 99 Nights in the Forest
+    UI: Two connected floating panels
+    Theme: Black / Purple Neon
+]]
+repeat task.wait() until game:IsLoaded()
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local Player = Players.LocalPlayer
+local PlayerGui = Player:WaitForChild("PlayerGui")
+local Purple = Color3.fromRGB(153, 75, 255)
+local Dark = Color3.fromRGB(17, 14, 25)
+local Panel = Color3.fromRGB(27, 22, 38)
+local White = Color3.fromRGB(245, 240, 255)
+local old = PlayerGui:FindFirstChild("VORTEX_ULTIMATE")
+if old then old:Destroy() end
+local Screen = Instance.new("ScreenGui")
+Screen.Name = "VORTEX_ULTIMATE"
+Screen.ResetOnSpawn = false
+Screen.Parent = PlayerGui
+local Main = Instance.new("Frame")
+Main.Size = UDim2.fromOffset(650, 420)
+Main.Position = UDim2.new(0.5, -325, 0.5, -210)
+Main.BackgroundTransparency = 1
+Main.Parent = Screen
+local function corner(obj, radius)
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, radius)
+    c.Parent = obj
+end
+local function stroke(obj)
+    local s = Instance.new("UIStroke")
+    s.Color = Purple
+    s.Thickness = 1.4
+    s.Transparency = 0.15
+    s.Parent = obj
+end
+-- LEFT CATEGORY PANEL
+local Sidebar = Instance.new("Frame")
+Sidebar.Size = UDim2.fromOffset(175, 420)
+Sidebar.BackgroundColor3 = Dark
+Sidebar.Parent = Main
+corner(Sidebar, 12)
+stroke(Sidebar)
+-- RIGHT CONTENT PANEL
+local Content = Instance.new("Frame")
+Content.Size = UDim2.fromOffset(455, 420)
+Content.Position = UDim2.fromOffset(190, 0)
+Content.BackgroundColor3 = Dark
+Content.Parent = Main
+corner(Content, 12)
+stroke(Content)
+local Header = Instance.new("TextLabel")
+Header.Size = UDim2.new(1, -20, 0, 42)
+Header.Position = UDim2.fromOffset(10, 5)
+Header.BackgroundTransparency = 1
+Header.Text = "VORTEX HUB"
+Header.TextColor3 = Purple
+Header.TextSize = 23
+Header.Font = Enum.Font.GothamBold
+Header.Parent = Sidebar
+local Sub = Instance.new("TextLabel")
+Sub.Size = UDim2.new(1, -20, 0, 22)
+Sub.Position = UDim2.fromOffset(10, 42)
+Sub.BackgroundTransparency = 1
+Sub.Text = "ULTIMATE EDITION"
+Sub.TextColor3 = White
+Sub.TextSize = 10
+Sub.Font = Enum.Font.Gotham
+Sub.Parent = Sidebar
+local CategoryList = Instance.new("ScrollingFrame")
+CategoryList.Size = UDim2.new(1, -12, 1, -105)
+CategoryList.Position = UDim2.fromOffset(6, 78)
+CategoryList.BackgroundTransparency = 1
+CategoryList.ScrollBarThickness = 2
+CategoryList.CanvasSize = UDim2.new()
+CategoryList.Parent = Sidebar
+local CategoryLayout = Instance.new("UIListLayout")
+CategoryLayout.Padding = UDim.new(0, 6)
+CategoryLayout.Parent = CategoryList
+local PageTitle = Instance.new("TextLabel")
+PageTitle.Size = UDim2.new(1, -30, 0, 38)
+PageTitle.Position = UDim2.fromOffset(15, 8)
+PageTitle.BackgroundTransparency = 1
+PageTitle.Text = "HOME"
+PageTitle.TextColor3 = White
+PageTitle.TextSize = 19
+PageTitle.Font = Enum.Font.GothamBold
+PageTitle.TextXAlignment = Enum.TextXAlignment.Left
+PageTitle.Parent = Content
+local FeatureList = Instance.new("ScrollingFrame")
+FeatureList.Size = UDim2.new(1, -25, 1, -60)
+FeatureList.Position = UDim2.fromOffset(12, 50)
+FeatureList.BackgroundTransparency = 1
+FeatureList.ScrollBarThickness = 3
+FeatureList.CanvasSize = UDim2.new()
+FeatureList.Parent = Content
+local FeatureLayout = Instance.new("UIListLayout")
+FeatureLayout.Padding = UDim.new(0, 8)
+FeatureLayout.Parent = FeatureList
+FeatureLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+    FeatureList.CanvasSize = UDim2.fromOffset(
+        0, FeatureLayout.AbsoluteContentSize.Y + 15
+    )
+end)
+CategoryLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+    CategoryList.CanvasSize = UDim2.fromOffset(
+        0, CategoryLayout.AbsoluteContentSize.Y + 10
+    )
+end)
+local function clearFeatures()
+    for _, child in ipairs(FeatureList:GetChildren()) do
+        if child:IsA("GuiObject") and child ~= FeatureLayout then
+            child:Destroy()
+        end
+    end
+end
+local function label(text)
+    local l = Instance.new("TextLabel")
+    l.Size = UDim2.new(1, -8, 0, 30)
+    l.BackgroundTransparency = 1
+    l.Text = text
+    l.TextColor3 = Purple
+    l.TextSize = 13
+    l.Font = Enum.Font.GothamBold
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.Parent = FeatureList
+    return l
+end
+local function button(text, callback)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(1, -8, 0, 37)
+    b.BackgroundColor3 = Panel
+    b.Text = text
+    b.TextColor3 = White
+    b.TextSize = 12
+    b.Font = Enum.Font.GothamSemibold
+    b.AutoButtonColor = true
+    b.Parent = FeatureList
+    corner(b, 7)
+    stroke(b)
+    b.MouseButton1Click:Connect(callback or function() end)
+    return b
+end
+local function toggle(text, callback)
+    local enabled = false
+    local b = button(text .. "  [OFF]", function()
+        enabled = not enabled
+        b.Text = text .. (enabled and "  [ON]" or "  [OFF]")
+        callback(enabled)
+    end)
+    return b
+end
+local function textbox(placeholder)
+    local t = Instance.new("TextBox")
+    t.Size = UDim2.new(1, -8, 0, 38)
+    t.BackgroundColor3 = Panel
+    t.PlaceholderText = placeholder
+    t.PlaceholderColor3 = Color3.fromRGB(160, 150, 175)
+    t.Text = ""
+    t.TextColor3 = White
+    t.TextSize = 12
+    t.Font = Enum.Font.Gotham
+    t.ClearTextOnFocus = false
+    t.Parent = FeatureList
+    corner(t, 7)
+    stroke(t)
+    return t
+end
+local function selector(title, items)
+    label(title)
+    local selected = {}
+    for _, item in ipairs(items) do
+        selected[item] = false
+        local b = button("[ ] " .. item, function()
+            selected[item] = not selected[item]
+            b.Text = (selected[item] and "[✓] " or "[ ] ") .. item
+        end)
+    end
+    return selected
+end
+local function unsupported(name)
+    button(name .. "  [NEEDS GAME INTEGRATION]", function()
+        warn(name .. " requires verified game-specific integration.")
+    end)
+end
+local function setPage(name)
+    clearFeatures()
+    PageTitle.Text = name
+    if name == "HOME" then
+        label("PLAYER INFORMATION")
+        local avatar = Instance.new("ImageLabel")
+        avatar.Size = UDim2.fromOffset(100, 100)
+        avatar.BackgroundColor3 = Panel
+        avatar.Parent = FeatureList
+        corner(avatar, 10)
+        task.spawn(function()
+            local ok, image = pcall(function()
+                return Players:GetUserThumbnailAsync(
+                    Player.UserId,
+                    Enum.ThumbnailType.AvatarBust,
+                    Enum.ThumbnailSize.Size150x150
+                )
+            end)
+            if ok then avatar.Image = image end
+        end)
+        button("Username: " .. Player.Name)
+        button("Display Name: " .. Player.DisplayName)
+        button("User ID: " .. Player.UserId)
+        button("Account Age: " .. Player.AccountAge .. " days")
+    elseif name == "MAIN" then
+        label("COMBAT AURA")
+        unsupported("Kill Aura")
+        unsupported("Tree Aura")
+        label("SURVIVAL")
+        unsupported("God Mode")
+        unsupported("Anti Hit")
+        label("GENERAL AUTOMATION")
+        selector("SELECT AUTO", {
+            "Collect Coins", "Collect Flowers", "Collect Diamond"
+        })
+        unsupported("Run Selected Auto")
+        unsupported("Auto Revive Team")
+        unsupported("Auto Grab Children")
+        label("RESOURCE PROCESSING")
+        selector("CHOOSE FUEL", {
+            "Log", "Coal", "Oil Barrel", "Fuel Canister", "Biofuel"
+        })
+        unsupported("Auto Fuel")
+        unsupported("Auto Cook")
+        selector("CHOOSE SCRAPPER", {
+            "Log", "Chair", "Broken Fan", "Sheet Metal", "Bolt",
+            "Metal Chair", "Broken Microwave", "Old Car Engine",
+            "Old Radio", "Washing Machine", "Cultist Gem",
+            "Tyre", "UFO Junk", "UFO Component"
+        })
+        unsupported("Auto Scrapper")
+        unsupported("Auto Sacrifice")
+        label("CHEST TOOLS")
+        selector("CHOOSE CHEST", {"All Chest"})
+        unsupported("Auto TP Chest and Open Chest")
+        label("BRING FUEL")
+        selector("SELECT FUEL", {
+            "Biofuel", "Coal", "Fuel Canister", "Oil Barrel"
+        })
+        unsupported("Bring Fuel")
+        label("BRING RESOURCE")
+        selector("SELECT RESOURCE", {
+            "Alien", "Chair", "Crossbow Cultist", "Cultist",
+            "Diamond", "Hologram Emitter", "Log", "Sapling"
+        })
+        unsupported("Bring Resource")
+        label("BRING METAL")
+        selector("SELECT METAL", {
+            "Bolt", "Broken Fan", "Broken Microwave", "Cultist Gem",
+            "Gem of the Forest Fragment", "Metal Chair",
+            "Old Car Engine", "Old Radio", "Sheet Metal", "Tyre",
+            "UFO Component", "UFO Junk", "Washing Machine"
+        })
+        label("TELEPORT LOCATIONS")
+        unsupported("TP to Campfire")
+        unsupported("TP to Stronghold")
+        unsupported("TP to Tool Workshop")
+    elseif name == "LOCAL PLAYER" then
+        label("MOVEMENT")
+        local function getHumanoid()
+            local char = Player.Character
+            return char and char:FindFirstChildOfClass("Humanoid")
+        end
+        local function numberInput(title, default, callback)
+            label(title)
+            local t = textbox("Enter value (0 - 100)")
+            t.Text = tostring(default)
+            t.FocusLost:Connect(function()
+                local n = tonumber(t.Text)
+                if n then callback(math.clamp(n, 0, 100)) end
+            end)
+        end
+        numberInput("SET WALKSPEED", 16, function(n)
+            local h = getHumanoid()
+            if h then h.WalkSpeed = n end
+        end)
+        toggle("AUTO WALKSPEED", function(on)
+            if on then
+                local conn
+                conn = RunService.Heartbeat:Connect(function()
+                    local h = getHumanoid()
+                    if h then h.WalkSpeed = 100 end
+                end)
+                -- Connection intentionally local to this toggle session.
+            end
+        end)
+        numberInput("SET JUMP POWER", 50, function(n)
+            local h = getHumanoid()
+            if h then
+                h.UseJumpPower = true
+                h.JumpPower = n
+            end
+        end)
+        toggle("AUTO JUMP POWER", function(on)
+            if on then
+                local conn
+                conn = RunService.Heartbeat:Connect(function()
+                    local h = getHumanoid()
+                    if h then
+                        h.UseJumpPower = true
+                        h.JumpPower = 100
+                    end
+                end)
+            end
+        end)
+        numberInput("SET FLY SPEED", 50, function(n)
+            _G.VORTEX_FLY_SPEED = n
+        end)
+        toggle("FLY TOGGLE", function(on)
+            _G.VORTEX_FLY_ENABLED = on
+            warn("Fly requires character movement controller integration.")
+        end)
+        toggle("NOCLIP", function(on)
+            _G.VORTEX_NOCLIP = on
+            warn("Noclip controller requires collision handling.")
+        end)
+    elseif name == "ULTIMATE" then
+        label("AVATAR COPY")
+        local usernameBox = textbox("Enter Roblox username")
+        local idBox = textbox("Or enter Roblox User ID")
+        local preview = Instance.new("ImageLabel")
+        preview.Size = UDim2.fromOffset(125, 125)
+        preview.BackgroundColor3 = Panel
+        preview.Parent = FeatureList
+        corner(preview, 10)
+        local info = button("Avatar not searched yet")
+        local foundId
+        local function searchAvatar()
+            local ok, result = pcall(function()
+                local id = tonumber(idBox.Text)
+                if not id then
+                    id = Players:GetUserIdFromNameAsync(
+                        usernameBox.Text
+                    )
+                end
+                local description =
+                    Players:GetHumanoidDescriptionFromUserId(id)
+                local thumbnail = Players:GetUserThumbnailAsync(
+                    id,
+                    Enum.ThumbnailType.AvatarBust,
+                    Enum.ThumbnailSize.Size150x150
+                )
+                return id, description, thumbnail
+            end)
+            if not ok then
+                info.Text = "Avatar search failed: check username or ID"
+                warn(result)
+                return
+            end
+            foundId = result
+            local _, _, thumbnail = Players:GetUserThumbnailAsync(
+                foundId,
+                Enum.ThumbnailType.AvatarBust,
+                Enum.ThumbnailSize.Size150x150
+            )
+            preview.Image = thumbnail
+            info.Text = "Found User ID: " .. tostring(foundId)
+            _G.VORTEX_AVATAR_DESCRIPTION = result
+        end
+        button("SEARCH AVATAR", searchAvatar)
+        button("COPY / APPLY AVATAR", function()
+            if not foundId then
+                info.Text = "Search an avatar first"
+                return
+            end
+            local description = _G.VORTEX_AVATAR_DESCRIPTION
+            local humanoid = Player.Character
+                and Player.Character:FindFirstChildOfClass("Humanoid")
+            if humanoid and description then
+                local ok, err = pcall(function()
+                    humanoid:ApplyDescription(description)
+                end)
+                if not ok then
+                    warn("Apply avatar failed:", err)
+                    info.Text = "Apply failed; server may restrict it"
+                else
+                    info.Text = "Avatar applied locally"
+                end
+            end
+        end)
+        button("RESET CHARACTER", function()
+            Player:LoadCharacter()
+        end)
+    end
+end
+local categories = {"HOME", "MAIN", "LOCAL PLAYER", "ULTIMATE"}
+for _, category in ipairs(categories) do
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(1, -8, 0, 36)
+    b.BackgroundColor3 = Panel
+    b.Text = category
+    b.TextColor3 = White
+    b.TextSize = 11
+    b.Font = Enum.Font.GothamBold
+    b.Parent = CategoryList
+    corner(b, 7)
+    b.MouseButton1Click:Connect(function()
+        setPage(category)
+    end)
+end
+-- DRAG BOTH PANELS TOGETHER
+local dragging = false
+local dragStart, startPosition
+local function updateDrag(input)
+    local delta = input.Position - dragStart
+    Main.Position = UDim2.new(
+        startPosition.X.Scale,
+        startPosition.X.Offset + delta.X,
+        startPosition.Y.Scale,
+        startPosition.Y.Offset + delta.Y
+    )
+end
+local dragBar = Instance.new("TextButton")
+dragBar.Size = UDim2.new(1, 0, 0, 8)
+dragBar.BackgroundTransparency = 1
+dragBar.Text = ""
+dragBar.Parent = Sidebar
+dragBar.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        dragStart = input.Position
+        startPosition = Main.Position
+    end
+end)
+UserInputService.InputChanged:Connect(function(input)
+    if dragging and (
+        input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch
+    ) then
+        updateDrag(input)
+    end
+end)
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = false
+    end
+end)
+-- COLLAPSE / OPEN CONTROL
+local OpenButton = Instance.new("TextButton")
+OpenButton.Size = UDim2.fromOffset(48, 48)
+OpenButton.Position = UDim2.new(0, 15, 0.5, -24)
+OpenButton.BackgroundColor3 = Dark
+OpenButton.Text = "V"
+OpenButton.TextColor3 = Purple
+OpenButton.TextSize = 23
+OpenButton.Font = Enum.Font.GothamBold
+OpenButton.Visible = false
+OpenButton.Parent = Screen
+corner(OpenButton, 12)
+stroke(OpenButton)
+local HideButton = Instance.new("TextButton")
+HideButton.Size = UDim2.fromOffset(30, 28)
+HideButton.Position = UDim2.new(1, -38, 0, 7)
+HideButton.BackgroundColor3 = Panel
+HideButton.Text = "−"
+HideButton.TextColor3 = White
+HideButton.TextSize = 20
+HideButton.Parent = Content
+corner(HideButton, 6)
+HideButton.MouseButton1Click:Connect(function()
+    Main.Visible = false
+    OpenButton.Visible = true
+end)
+OpenButton.MouseButton1Click:Connect(function()
+    Main.Visible = true
+    OpenButton.Visible = false
+end)
+setPage("HOME")
+print("VORTEX HUB ULTIMATE loaded")

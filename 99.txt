@@ -1,0 +1,1844 @@
+--!strict
+-- ① VORTEX HUB · BLACK GOLD AURA LIQUID GLASS EDITION · Roblox: 99 Nights in the Forest
+-- Keybinds: RightShift = Toggle Panel | F = Toggle Fly | N = Toggle Noclip | K = Toggle Kill Aura
+
+-- ② Services & Imports
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local Stats = game:GetService("Stats")
+local Workspace = game:GetService("Workspace")
+local Lighting = game:GetService("Lighting")
+
+local LocalPlayer = Players.LocalPlayer
+local Camera = Workspace.CurrentCamera
+
+-- ③ CONFIG (tweak me)
+local CONFIG = {
+	HUB_NAME = "VORTEX HUB",
+	EDITION = "BLACK GOLD AURA LIQUID GLASS",
+	LOGO_ASSET = "rbxassetid://109693143758812",
+	BG_ASSET = "rbxassetid://96177671243782",
+
+	ENABLED = true, -- global master flag
+	UI_SCALE = 1.0, -- tweak me
+	GOLDEN_AURA = true,
+	ANIMATIONS = true,
+	PERFORMANCE_MODE = false,
+	HIDE_FLOATING = false,
+
+	OPEN_TIME = 0.55, -- tweak me (smooth, not too fast)
+	CLOSE_TIME = 0.45, -- tweak me
+
+	-- Main movement
+	WALK_SPEED = 16, -- tweak me
+	JUMP_POWER = 50, -- tweak me
+	INFINITE_JUMP = false,
+	FLY_ENABLED = false,
+	FLY_SPEED = 42, -- tweak me
+	NOCLIP_ENABLED = false,
+	NO_FALL_DAMAGE = false,
+
+	-- God Mode (single toggle)
+	GOD_MODE = false,
+
+	-- Combat
+	ENEMY_ESP = false,
+	ENEMY_DISTANCE = true,
+	ENEMY_HEALTH = true,
+	COMBAT_ASSIST = false,
+	ATTACK_RANGE = 18, -- tweak me
+
+	-- Kill Aura
+	KILL_AURA = false,
+	AURA_RADIUS = 16, -- tweak me
+	TARGET_SELECTION = "Nearest", -- Nearest | LowestHP
+	SHOW_AURA_RANGE = false,
+
+	-- Bring & Auto Farm
+	SELECTED_ITEM = "",
+	ITEM_ESP = false,
+	AUTO_COLLECT = false,
+	AUTO_WOOD = false,
+	AUTO_FOOD = false,
+	AUTO_SCRAP = false,
+	AUTO_FUEL = false,
+	FARM_RADIUS = 45, -- tweak me
+
+	-- Auto Campfire (separate from Scrapper; fuel/wood only)
+	AUTO_CAMPFIRE = false,
+	CAMPFIRE_RADIUS = 40, -- tweak me
+	AUTO_COLLECT_FUEL = false,
+	AUTO_DEPOSIT_FUEL = false,
+	CAMPFIRE_ITEMS = { Wood = true, Coal = true, Fuel = true, Log = true },
+
+	-- Auto Scrapper (separate from Campfire; NO Coal/Fuel)
+	AUTO_SCRAPPER = false,
+	SCRAPPER_RADIUS = 40, -- tweak me
+	AUTO_COLLECT_SCRAP = false,
+	AUTO_DEPOSIT_SCRAP = false,
+	SCRAPPER_ITEMS = { Scrap = true, Metal = true, Bolt = true, Gear = true, Wire = true, Sheet = true },
+
+	-- Rescue Children
+	CHILD_ESP = false,
+	CHILD_LOCATION = true,
+	CHILD_DISTANCE = true,
+	AUTO_RESCUE = false,
+
+	-- Avatar
+	AVATAR_RIG = "R15", -- R6 | R15
+	PREVIEW_USER_ID = LocalPlayer and LocalPlayer.UserId or 1,
+}
+
+-- Palette (Black Gold Aura Liquid Glass)
+local PALETTE = {
+	Obsidian = Color3.fromRGB(10, 10, 13),
+	Glass = Color3.fromRGB(18, 17, 22),
+	GlassCard = Color3.fromRGB(26, 24, 30),
+	Gold = Color3.fromRGB(235, 190, 78),
+	GoldBright = Color3.fromRGB(255, 222, 125),
+	GoldDim = Color3.fromRGB(145, 112, 38),
+	White = Color3.fromRGB(248, 248, 250),
+	Muted = Color3.fromRGB(175, 170, 182),
+	Danger = Color3.fromRGB(220, 85, 85),
+	Ok = Color3.fromRGB(95, 215, 145),
+}
+
+-- State & Cleanup registry
+local Connections: { RBXScriptConnection } = {}
+local Highlights: { Instance } = {}
+local SavedPosition: CFrame? = nil
+local AuraPart: Part? = nil
+local FlyVelocity: BodyVelocity? = nil
+local FlyGyro: BodyGyro? = nil
+local LastHealth: number? = nil
+local AvatarPreviewViewport: ViewportFrame? = nil
+local AvatarPreviewModel: Model? = nil
+
+-- Toast callback (wired by UI constructor)
+local ToastFn: (string, Color3?) -> () = function() end
+
+-- ④ UTIL fns
+local function safeCall<T...>(fn: (T...) -> (), ...: T...): boolean
+	if not CONFIG.ENABLED then
+		return false
+	end
+	local ok, err = pcall(fn, ...)
+	if not ok then
+		warn("[VORTEX HUB] safeCall:", err)
+	end
+	return ok
+end
+
+local function trackConn(conn: RBXScriptConnection): RBXScriptConnection
+	table.insert(Connections, conn)
+	return conn
+end
+
+local function notify(msg: string, color: Color3?)
+	pcall(ToastFn, msg, color or PALETTE.Gold)
+end
+
+local function getCharacter(): (Model?, Humanoid?, BasePart?)
+	local char = LocalPlayer.Character
+	if not char then
+		return nil, nil, nil
+	end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	local root = char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	return char, hum, root
+end
+
+local function clearHighlights()
+	for _, h in ipairs(Highlights) do
+		pcall(function()
+			h:Destroy()
+		end)
+	end
+	table.clear(Highlights)
+end
+
+local function addHighlight(target: Instance, color: Color3, labelText: string?)
+	if not target or not target.Parent then
+		return
+	end
+	local hl = Instance.new("Highlight")
+	hl.Name = "VortexHL"
+	hl.FillColor = color
+	hl.OutlineColor = PALETTE.GoldBright
+	hl.FillTransparency = 0.72
+	hl.OutlineTransparency = 0.15
+	hl.Adornee = target
+	hl.Parent = target
+	table.insert(Highlights, hl)
+
+	if labelText then
+		local adornee: BasePart? = if target:IsA("Model")
+			then (target:FindFirstChild("HumanoidRootPart") or target.PrimaryPart or target:FindFirstChildWhichIsA("BasePart")) :: BasePart?
+			elseif target:IsA("BasePart") then target
+			else nil
+		if adornee then
+			local bb = Instance.new("BillboardGui")
+			bb.Name = "VortexTag"
+			bb.Size = UDim2.fromOffset(170, 34)
+			bb.StudsOffset = Vector3.new(0, 3.2, 0)
+			bb.AlwaysOnTop = true
+			bb.Adornee = adornee
+			bb.Parent = target
+
+			local lbl = Instance.new("TextLabel")
+			lbl.Size = UDim2.fromScale(1, 1)
+			lbl.BackgroundColor3 = PALETTE.Obsidian
+			lbl.BackgroundTransparency = 0.35
+			lbl.TextColor3 = PALETTE.White
+			lbl.Font = Enum.Font.GothamBold
+			lbl.TextSize = 11
+			lbl.Text = labelText
+			lbl.Parent = bb
+
+			local stroke = Instance.new("UIStroke")
+			stroke.Color = color
+			stroke.Thickness = 1
+			stroke.Parent = lbl
+
+			local corner = Instance.new("UICorner")
+			corner.CornerRadius = UDim.new(0, 6)
+			corner.Parent = lbl
+
+			table.insert(Highlights, bb)
+		end
+	end
+end
+
+-- Game world discovery (no fabricated RemoteEvents)
+local function findWorldModel(names: { string }): Instance?
+	for _, name in ipairs(names) do
+		local found = Workspace:FindFirstChild(name, true)
+		if found then
+			return found
+		end
+	end
+	return nil
+end
+
+local function findNearestPart(origin: Vector3, maxDist: number, predicate: (BasePart) -> boolean): BasePart?
+	local best: BasePart? = nil
+	local bestDist = maxDist
+	for _, obj in ipairs(Workspace:GetDescendants()) do
+		if obj:IsA("BasePart") and obj.Parent ~= LocalPlayer.Character then
+			local d = (obj.Position - origin).Magnitude
+			if d <= bestDist and predicate(obj) then
+				bestDist = d
+				best = obj
+			end
+		end
+	end
+	return best
+end
+
+local function findEnemies(): { Model }
+	local enemies: { Model } = {}
+	local folder = findWorldModel({ "Enemies", "Monsters", "Hostiles", "Wolves", "Cultists", "Deer" })
+	local roots: { Instance } = if folder then folder:GetChildren() else Workspace:GetDescendants()
+	for _, obj in ipairs(roots) do
+		if obj:IsA("Model") and obj ~= LocalPlayer.Character then
+			local hum = obj:FindFirstChildOfClass("Humanoid")
+			local n = string.lower(obj.Name)
+			local isEnemy = (folder ~= nil and hum ~= nil)
+				or string.find(n, "wolf", 1, true) ~= nil
+				or string.find(n, "bear", 1, true) ~= nil
+				or string.find(n, "cult", 1, true) ~= nil
+				or string.find(n, "monster", 1, true) ~= nil
+				or string.find(n, "enemy", 1, true) ~= nil
+			if isEnemy and hum and hum.Health > 0 then
+				table.insert(enemies, obj)
+			end
+		end
+	end
+	return enemies
+end
+
+local function findChildrenModels(): { Model }
+	local found: { Model } = {}
+	for _, obj in ipairs(Workspace:GetDescendants()) do
+		if obj:IsA("Model") and obj ~= LocalPlayer.Character then
+			local n = string.lower(obj.Name)
+			if string.find(n, "child", 1, true) or string.find(n, "lost", 1, true) or string.find(n, "kid", 1, true) then
+				table.insert(found, obj)
+			end
+		end
+	end
+	return found
+end
+
+local function isScrapperCompatible(name: string): boolean
+	local lower = string.lower(name)
+	-- Strictly exclude Coal / Fuel / Wood
+	if string.find(lower, "coal", 1, true) or string.find(lower, "fuel", 1, true) or string.find(lower, "gas", 1, true) then
+		return false
+	end
+	for k, enabled in pairs(CONFIG.SCRAPPER_ITEMS) do
+		if enabled and string.find(lower, string.lower(k), 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+local function isCampfireCompatible(name: string): boolean
+	local lower = string.lower(name)
+	for k, enabled in pairs(CONFIG.CAMPFIRE_ITEMS) do
+		if enabled and string.find(lower, string.lower(k), 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+-- ⑤ FEATURE fns (one per requested capability)
+
+-- 1. HOME helpers
+local function getDayCounterText(): string
+	local dayVal = Workspace:FindFirstChild("Day", true) or Workspace:FindFirstChild("DayCounter", true)
+	if dayVal and (dayVal:IsA("IntValue") or dayVal:IsA("NumberValue")) then
+		return "Day " .. tostring(dayVal.Value)
+	end
+	local attr = Workspace:GetAttribute("Day")
+	if attr ~= nil then
+		return "Day " .. tostring(attr)
+	end
+	return "Day N/A (game attr)"
+end
+
+local function getGameStatusText(): string
+	local _, hum, root = getCharacter()
+	if not hum or not root then
+		return "Respawning / Waiting"
+	end
+	local camp = findWorldModel({ "Campfire", "Camp", "Fire" })
+	return camp and "Active · Camp Detected" or "Active · Wilderness"
+end
+
+-- 2. MAIN
+local function setWalkSpeed(val: number)
+	CONFIG.WALK_SPEED = val
+	safeCall(function()
+		local _, hum = getCharacter()
+		if hum then
+			hum.WalkSpeed = val
+		end
+	end)
+	notify("WalkSpeed: " .. tostring(val))
+end
+
+local function setJumpPower(val: number)
+	CONFIG.JUMP_POWER = val
+	safeCall(function()
+		local _, hum = getCharacter()
+		if hum then
+			hum.UseJumpPower = true
+			hum.JumpPower = val
+		end
+	end)
+	notify("Jump Power: " .. tostring(val))
+end
+
+local function setInfiniteJump(state: boolean)
+	CONFIG.INFINITE_JUMP = state
+	notify("Infinite Jump: " .. (state and "ON" or "OFF"))
+end
+
+local function cleanupFly()
+	if FlyVelocity then
+		pcall(function()
+			FlyVelocity:Destroy()
+		end)
+		FlyVelocity = nil
+	end
+	if FlyGyro then
+		pcall(function()
+			FlyGyro:Destroy()
+		end)
+		FlyGyro = nil
+	end
+end
+
+local function setFly(state: boolean)
+	CONFIG.FLY_ENABLED = state
+	safeCall(function()
+		local _, hum, root = getCharacter()
+		if not hum or not root then
+			cleanupFly()
+			return
+		end
+		if state then
+			cleanupFly()
+			hum.PlatformStand = true
+			local bv = Instance.new("BodyVelocity")
+			bv.Name = "VortexFlyVel"
+			bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+			bv.Velocity = Vector3.zero
+			bv.Parent = root
+			FlyVelocity = bv
+
+			local bg = Instance.new("BodyGyro")
+			bg.Name = "VortexFlyGyro"
+			bg.MaxTorque = Vector3.new(1e5, 1e5, 1e5)
+			bg.P = 3000
+			bg.CFrame = root.CFrame
+			bg.Parent = root
+			FlyGyro = bg
+		else
+			cleanupFly()
+			hum.PlatformStand = false
+		end
+	end)
+	notify("Fly: " .. (state and "ON" or "OFF"))
+end
+
+local function setNoclip(state: boolean)
+	CONFIG.NOCLIP_ENABLED = state
+	if not state then
+		safeCall(function()
+			local char = LocalPlayer.Character
+			if char then
+				for _, p in ipairs(char:GetDescendants()) do
+					if p:IsA("BasePart") then
+						p.CanCollide = true
+					end
+				end
+			end
+		end)
+	end
+	notify("Noclip: " .. (state and "ON" or "OFF"))
+end
+
+local function setNoFallDamage(state: boolean)
+	CONFIG.NO_FALL_DAMAGE = state
+	notify("No Fall Damage: " .. (state and "ON" or "OFF"))
+end
+
+-- 3. GOD MODE (single ON/OFF)
+local function setGodMode(state: boolean)
+	CONFIG.GOD_MODE = state
+	safeCall(function()
+		local _, hum = getCharacter()
+		if hum then
+			LastHealth = hum.Health
+			if state then
+				hum.MaxHealth = math.max(hum.MaxHealth, 100)
+				hum.Health = hum.MaxHealth
+			end
+		end
+	end)
+	notify("God Mode: " .. (state and "ON" or "OFF") .. " (client-side; server HP checks may override)")
+end
+
+-- 4. COMBAT
+local function setEnemyESP(state: boolean)
+	CONFIG.ENEMY_ESP = state
+	notify("Enemy ESP: " .. (state and "ON" or "OFF"))
+end
+
+local function setEnemyDistance(state: boolean)
+	CONFIG.ENEMY_DISTANCE = state
+	notify("Enemy Distance: " .. (state and "ON" or "OFF"))
+end
+
+local function setEnemyHealth(state: boolean)
+	CONFIG.ENEMY_HEALTH = state
+	notify("Enemy Health: " .. (state and "ON" or "OFF"))
+end
+
+local function setCombatAssist(state: boolean)
+	CONFIG.COMBAT_ASSIST = state
+	notify("Combat Assist: " .. (state and "ON" or "OFF"))
+end
+
+local function setAttackRange(val: number)
+	CONFIG.ATTACK_RANGE = val
+	notify("Attack Range: " .. tostring(val))
+end
+
+-- 5. KILL AURA
+local function updateAuraVisual()
+	if AuraPart then
+		pcall(function()
+			AuraPart:Destroy()
+		end)
+		AuraPart = nil
+	end
+	if CONFIG.SHOW_AURA_RANGE and CONFIG.ENABLED then
+		local _, _, root = getCharacter()
+		if root then
+			local p = Instance.new("Part")
+			p.Name = "VortexAuraRange"
+			p.Shape = Enum.PartType.Cylinder
+			p.Material = Enum.Material.Neon
+			p.Color = PALETTE.Gold
+			p.Transparency = 0.84
+			p.CanCollide = false
+			p.Anchored = true
+			p.Size = Vector3.new(0.25, CONFIG.AURA_RADIUS * 2, CONFIG.AURA_RADIUS * 2)
+			p.CFrame = CFrame.new(root.Position - Vector3.new(0, 2.5, 0)) * CFrame.Angles(0, 0, math.rad(90))
+			p.Parent = Workspace
+			AuraPart = p
+		end
+	end
+end
+
+local function setKillAura(state: boolean)
+	CONFIG.KILL_AURA = state
+	notify("Kill Aura: " .. (state and "ON" or "OFF"))
+end
+
+local function setAuraRadius(val: number)
+	CONFIG.AURA_RADIUS = val
+	updateAuraVisual()
+	notify("Aura Radius: " .. tostring(val))
+end
+
+local function setTargetSelection(mode: string)
+	CONFIG.TARGET_SELECTION = mode
+	notify("Target Selection: " .. mode)
+end
+
+local function setShowAuraRange(state: boolean)
+	CONFIG.SHOW_AURA_RANGE = state
+	updateAuraVisual()
+	notify("Show Aura Range: " .. (state and "ON" or "OFF"))
+end
+
+-- 6. TELEPORT
+local function teleportToCFrame(cf: CFrame, label: string)
+	safeCall(function()
+		local char, hum, root = getCharacter()
+		if not char or not hum or not root then
+			return
+		end
+		-- Brief vertical clearance avoids clipping into terrain without launching
+		local target = cf + Vector3.new(0, 3, 0)
+		char:PivotTo(target)
+		root.AssemblyLinearVelocity = Vector3.zero
+		notify("Teleported to " .. label)
+	end)
+end
+
+local function teleportToCamp()
+	local camp = findWorldModel({ "Campfire", "Camp", "SpawnLocation" })
+	if camp then
+		local cf = if camp:IsA("Model") then camp:GetPivot() elseif camp:IsA("BasePart") then camp.CFrame else nil
+		if cf then
+			teleportToCFrame(cf, "Camp")
+			return
+		end
+	end
+	notify("Camp object not found in Workspace", PALETTE.Danger)
+end
+
+local function teleportToLocations()
+	local loc = findWorldModel({ "Locations", "Landmarks", "Structures", "Cabin" })
+	if loc then
+		local part = loc:FindFirstChildWhichIsA("BasePart", true)
+		if part then
+			teleportToCFrame(part.CFrame, part.Name)
+			return
+		end
+	end
+	notify("No landmark location found", PALETTE.Danger)
+end
+
+local function teleportToItems()
+	local _, _, root = getCharacter()
+	if not root then
+		return
+	end
+	local part = findNearestPart(root.Position, 300, function(p)
+		return p:GetAttribute("IsItem") == true or (p.Parent ~= nil and string.find(string.lower(p.Parent.Name), "item", 1, true) ~= nil)
+	end)
+	if part then
+		teleportToCFrame(part.CFrame, part.Parent and part.Parent.Name or part.Name)
+	else
+		notify("No nearby item found", PALETTE.Danger)
+	end
+end
+
+local function savePosition()
+	local _, _, root = getCharacter()
+	if root then
+		SavedPosition = root.CFrame
+		notify("Position saved")
+	end
+end
+
+local function returnToSavedPosition()
+	if SavedPosition then
+		teleportToCFrame(SavedPosition, "Saved Position")
+	else
+		notify("No saved position", PALETTE.Danger)
+	end
+end
+
+-- 7. BRING ITEMS
+local function bringMatchingItems(keyword: string, radius: number, filterFn: ((string) -> boolean)?)
+	local _, _, root = getCharacter()
+	if not root then
+		return
+	end
+	local moved = 0
+	for _, obj in ipairs(Workspace:GetDescendants()) do
+		if obj:IsA("BasePart") and not obj.Anchored and obj.Parent ~= LocalPlayer.Character then
+			local n = obj.Parent and obj.Parent.Name or obj.Name
+			local lower = string.lower(n)
+			local matches = string.find(lower, string.lower(keyword), 1, true) ~= nil
+			if matches and (filterFn == nil or filterFn(n)) then
+				if (obj.Position - root.Position).Magnitude <= radius then
+					local ok = pcall(function()
+						obj.CFrame = root.CFrame * CFrame.new(math.random(-3, 3), 2, math.random(-3, 3))
+					end)
+					if ok then
+						moved += 1
+					end
+				end
+			end
+		end
+	end
+	notify(string.format("Bring %s: %d items (server ownership may revert)", keyword, moved))
+end
+
+local function setItemESP(state: boolean)
+	CONFIG.ITEM_ESP = state
+	notify("Item ESP: " .. (state and "ON" or "OFF"))
+end
+
+-- 8. AUTO FARM
+local function setAutoCollect(state: boolean)
+	CONFIG.AUTO_COLLECT = state
+	notify("Auto Collect Items: " .. (state and "ON" or "OFF"))
+end
+
+local function setAutoWood(state: boolean)
+	CONFIG.AUTO_WOOD = state
+	notify("Auto Wood: " .. (state and "ON" or "OFF"))
+end
+
+local function setAutoFood(state: boolean)
+	CONFIG.AUTO_FOOD = state
+	notify("Auto Food: " .. (state and "ON" or "OFF"))
+end
+
+local function setAutoScrap(state: boolean)
+	CONFIG.AUTO_SCRAP = state
+	notify("Auto Scrap: " .. (state and "ON" or "OFF"))
+end
+
+local function setAutoFuel(state: boolean)
+	CONFIG.AUTO_FUEL = state
+	notify("Auto Fuel: " .. (state and "ON" or "OFF"))
+end
+
+local function setFarmRadius(val: number)
+	CONFIG.FARM_RADIUS = val
+	notify("Farming Radius: " .. tostring(val))
+end
+
+-- 9. AUTO CAMPFIRE (separate from Scrapper)
+local function setAutoCampfire(state: boolean)
+	CONFIG.AUTO_CAMPFIRE = state
+	notify("Auto Campfire: " .. (state and "ON" or "OFF"))
+end
+
+local function setAutoCollectFuel(state: boolean)
+	CONFIG.AUTO_COLLECT_FUEL = state
+	notify("Auto Collect Fuel: " .. (state and "ON" or "OFF"))
+end
+
+local function setAutoDepositFuel(state: boolean)
+	CONFIG.AUTO_DEPOSIT_FUEL = state
+	notify("Auto Deposit Fuel: " .. (state and "ON" or "OFF"))
+end
+
+local function setCampfireRadius(val: number)
+	CONFIG.CAMPFIRE_RADIUS = val
+	notify("Campfire Radius: " .. tostring(val))
+end
+
+-- 10. AUTO SCRAPPER (separate from Campfire; strictly blocks Coal/Fuel)
+local function setAutoScrapper(state: boolean)
+	CONFIG.AUTO_SCRAPPER = state
+	notify("Auto Scrapper: " .. (state and "ON" or "OFF"))
+end
+
+local function setAutoCollectScrap(state: boolean)
+	CONFIG.AUTO_COLLECT_SCRAP = state
+	notify("Auto Collect Scrap: " .. (state and "ON" or "OFF"))
+end
+
+local function setAutoDepositScrap(state: boolean)
+	CONFIG.AUTO_DEPOSIT_SCRAP = state
+	notify("Auto Deposit Scrap: " .. (state and "ON" or "OFF"))
+end
+
+local function setScrapperRadius(val: number)
+	CONFIG.SCRAPPER_RADIUS = val
+	notify("Scrapper Radius: " .. tostring(val))
+end
+
+-- 11. RESCUE CHILDREN
+local function setChildESP(state: boolean)
+	CONFIG.CHILD_ESP = state
+	notify("Lost Children ESP: " .. (state and "ON" or "OFF"))
+end
+
+local function navigateToChild()
+	local _, _, root = getCharacter()
+	if not root then
+		return
+	end
+	local children = findChildrenModels()
+	if #children == 0 then
+		notify("No lost child model detected", PALETTE.Danger)
+		return
+	end
+	local cf = children[1]:GetPivot()
+	teleportToCFrame(cf, children[1].Name)
+end
+
+local function setAutoRescue(state: boolean)
+	CONFIG.AUTO_RESCUE = state
+	notify("Auto Rescue: " .. (state and "ON" or "OFF"))
+end
+
+-- 12. ULTIMATE AVATAR (local visual preview & local humanoid description)
+local function rebuildAvatarPreview(userId: number)
+	if not AvatarPreviewViewport then
+		return
+	end
+	if AvatarPreviewModel then
+		pcall(function()
+			AvatarPreviewModel:Destroy()
+		end)
+		AvatarPreviewModel = nil
+	end
+
+	local rigType = if CONFIG.AVATAR_RIG == "R6" then Enum.HumanoidRigType.R6 else Enum.HumanoidRigType.R15
+	local ok, model = pcall(function()
+		return Players:CreateHumanoidModelFromUserId(userId)
+	end)
+	if ok and model then
+		model.Name = "VortexPreview"
+		local hum = model:FindFirstChildOfClass("Humanoid")
+		if hum and hum.RigType ~= rigType then
+			-- Keep fetched rig if rig-swap is unavailable on client
+		end
+		model:PivotTo(CFrame.new(0, 0, 0))
+		model.Parent = AvatarPreviewViewport
+		AvatarPreviewModel = model
+
+		local cam = AvatarPreviewViewport:FindFirstChildOfClass("Camera") or Instance.new("Camera")
+		cam.CFrame = CFrame.new(Vector3.new(0, 1.5, 5.2), Vector3.new(0, 1.2, 0))
+		cam.Parent = AvatarPreviewViewport
+		AvatarPreviewViewport.CurrentCamera = cam
+	end
+end
+
+local function searchUserId(userId: number)
+	if userId <= 0 then
+		notify("Invalid User ID", PALETTE.Danger)
+		return
+	end
+	CONFIG.PREVIEW_USER_ID = userId
+	rebuildAvatarPreview(userId)
+	notify("Loaded User ID: " .. tostring(userId))
+end
+
+local function searchUsername(username: string)
+	local trimmed = string.gsub(username, "%s+", "")
+	if trimmed == "" then
+		notify("Enter a username", PALETTE.Danger)
+		return
+	end
+	local ok, uid = pcall(function()
+		return Players:GetUserIdFromNameAsync(trimmed)
+	end)
+	if ok and uid then
+		searchUserId(uid)
+	else
+		notify("Username not found", PALETTE.Danger)
+	end
+end
+
+local function applyAvatarLocal()
+	safeCall(function()
+		local char, hum = getCharacter()
+		if not char or not hum then
+			return
+		end
+		local ok, desc = pcall(function()
+			return Players:GetHumanoidDescriptionFromUserId(CONFIG.PREVIEW_USER_ID)
+		end)
+		if ok and desc then
+			hum:ApplyDescription(desc)
+			notify("Applied Local Visual Avatar (not server-replicated)")
+		else
+			notify("Failed to fetch HumanoidDescription", PALETTE.Danger)
+		end
+	end)
+end
+
+local function resetAvatarLocal()
+	searchUserId(LocalPlayer.UserId)
+	applyAvatarLocal()
+end
+
+-- ⑥ MAIN per-frame loop
+local accum = 0
+trackConn(RunService.Heartbeat:Connect(function(dt: number)
+	if not CONFIG.ENABLED then
+		return
+	end
+
+	-- Fly velocity (no unintended launch)
+	if CONFIG.FLY_ENABLED and FlyVelocity and FlyGyro then
+		local _, _, root = getCharacter()
+		if root and Camera then
+			local move = Vector3.zero
+			if UserInputService:IsKeyDown(Enum.KeyCode.W) then
+				move += Camera.CFrame.LookVector
+			end
+			if UserInputService:IsKeyDown(Enum.KeyCode.S) then
+				move -= Camera.CFrame.LookVector
+			end
+			if UserInputService:IsKeyDown(Enum.KeyCode.D) then
+				move += Camera.CFrame.RightVector
+			end
+			if UserInputService:IsKeyDown(Enum.KeyCode.A) then
+				move -= Camera.CFrame.RightVector
+			end
+			if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
+				move += Vector3.new(0, 1, 0)
+			end
+			if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then
+				move -= Vector3.new(0, 1, 0)
+			end
+			FlyVelocity.Velocity = if move.Magnitude > 0 then move.Unit * CONFIG.FLY_SPEED else Vector3.zero
+			FlyGyro.CFrame = Camera.CFrame
+		end
+	end
+
+	-- Noclip
+	if CONFIG.NOCLIP_ENABLED then
+		local char = LocalPlayer.Character
+		if char then
+			for _, p in ipairs(char:GetDescendants()) do
+				if p:IsA("BasePart") then
+					p.CanCollide = false
+				end
+			end
+		end
+	end
+
+	-- God Mode client-side guard
+	if CONFIG.GOD_MODE then
+		local _, hum = getCharacter()
+		if hum and hum.Health > 0 and hum.Health < hum.MaxHealth then
+			hum.Health = hum.MaxHealth
+		end
+	end
+
+	-- Keep Aura ring under root
+	if AuraPart and CONFIG.SHOW_AURA_RANGE then
+		local _, _, root = getCharacter()
+		if root then
+			AuraPart.CFrame = CFrame.new(root.Position - Vector3.new(0, 2.5, 0)) * CFrame.Angles(0, 0, math.rad(90))
+		end
+	end
+
+	-- Throttled world scans (FPS-safe)
+	accum += dt
+	local interval = if CONFIG.PERFORMANCE_MODE then 0.65 else 0.30
+	if accum < interval then
+		return
+	end
+	accum = 0
+
+	clearHighlights()
+	local char, hum, root = getCharacter()
+	if not char or not hum or not root then
+		return
+	end
+
+	-- ESP passes
+	if CONFIG.ENEMY_ESP then
+		for _, enemy in ipairs(findEnemies()) do
+			local eh = enemy:FindFirstChildOfClass("Humanoid")
+			local er = enemy:FindFirstChild("HumanoidRootPart") :: BasePart?
+			local parts: { string } = { enemy.Name }
+			if CONFIG.ENEMY_DISTANCE and er then
+				table.insert(parts, string.format("%.0fm", (er.Position - root.Position).Magnitude))
+			end
+			if CONFIG.ENEMY_HEALTH and eh then
+				table.insert(parts, string.format("HP %.0f", eh.Health))
+			end
+			addHighlight(enemy, PALETTE.Danger, table.concat(parts, " | "))
+		end
+	end
+
+	if CONFIG.ITEM_ESP then
+		for _, obj in ipairs(Workspace:GetDescendants()) do
+			if obj:IsA("BasePart") and obj:GetAttribute("IsItem") == true then
+				if (obj.Position - root.Position).Magnitude <= 140 then
+					addHighlight(obj, PALETTE.Gold, obj.Parent and obj.Parent.Name or obj.Name)
+				end
+			end
+		end
+	end
+
+	if CONFIG.CHILD_ESP then
+		for _, child in ipairs(findChildrenModels()) do
+			local cr = (child:FindFirstChild("HumanoidRootPart") or child.PrimaryPart) :: BasePart?
+			local parts: { string } = { child.Name }
+			if CONFIG.CHILD_LOCATION and cr then
+				table.insert(parts, string.format("(%.0f, %.0f)", cr.Position.X, cr.Position.Z))
+			end
+			if CONFIG.CHILD_DISTANCE and cr then
+				table.insert(parts, string.format("%.0fm", (cr.Position - root.Position).Magnitude))
+			end
+			addHighlight(child, PALETTE.Ok, table.concat(parts, " | "))
+		end
+	end
+
+	-- Kill Aura / Combat Assist (ProximityPrompt / Tool activation only)
+	if CONFIG.KILL_AURA or CONFIG.COMBAT_ASSIST then
+		local enemies = findEnemies()
+		local chosen: Model? = nil
+		local bestMetric = math.huge
+		for _, e in ipairs(enemies) do
+			local er = e:FindFirstChild("HumanoidRootPart") :: BasePart?
+			local eh = e:FindFirstChildOfClass("Humanoid")
+			if er and eh and eh.Health > 0 then
+				local d = (er.Position - root.Position).Magnitude
+				local limit = if CONFIG.KILL_AURA then CONFIG.AURA_RADIUS else CONFIG.ATTACK_RANGE
+				if d <= limit then
+					local metric = if CONFIG.TARGET_SELECTION == "LowestHP" then eh.Health else d
+					if metric < bestMetric then
+						bestMetric = metric
+						chosen = e
+					end
+				end
+			end
+		end
+		if chosen then
+			local tool = char:FindFirstChildOfClass("Tool")
+			if tool then
+				pcall(function()
+					tool:Activate()
+				end)
+			end
+		end
+	end
+
+	-- Auto Farm / Collect
+	if CONFIG.AUTO_COLLECT or CONFIG.AUTO_WOOD or CONFIG.AUTO_FOOD or CONFIG.AUTO_SCRAP or CONFIG.AUTO_FUEL then
+		for _, obj in ipairs(Workspace:GetDescendants()) do
+			if obj:IsA("ProximityPrompt") and obj.Parent and obj.Parent:IsA("BasePart") then
+				local d = (obj.Parent.Position - root.Position).Magnitude
+				if d <= CONFIG.FARM_RADIUS then
+					local n = string.lower(obj.Parent.Parent and obj.Parent.Parent.Name or obj.Parent.Name)
+					local ok = CONFIG.AUTO_COLLECT
+						or (CONFIG.AUTO_WOOD and string.find(n, "wood", 1, true) ~= nil)
+						or (CONFIG.AUTO_FOOD and (string.find(n, "food", 1, true) ~= nil or string.find(n, "berry", 1, true) ~= nil))
+						or (CONFIG.AUTO_SCRAP and isScrapperCompatible(n))
+						or (CONFIG.AUTO_FUEL and isCampfireCompatible(n))
+					if ok then
+						pcall(fireproximityprompt, obj)
+					end
+				end
+			end
+		end
+	end
+
+	-- Auto Campfire (strictly fuel/wood)
+	if CONFIG.AUTO_CAMPFIRE or CONFIG.AUTO_COLLECT_FUEL or CONFIG.AUTO_DEPOSIT_FUEL then
+		local camp = findWorldModel({ "Campfire", "Camp", "Fire" })
+		local campPos = if camp and camp:IsA("Model")
+			then camp:GetPivot().Position
+			elseif camp and camp:IsA("BasePart") then camp.Position
+			else nil
+		if campPos and (campPos - root.Position).Magnitude <= CONFIG.CAMPFIRE_RADIUS then
+			for _, obj in ipairs(Workspace:GetDescendants()) do
+				if obj:IsA("ProximityPrompt") and obj.Parent and obj.Parent:IsA("BasePart") then
+					local n = obj.Parent.Parent and obj.Parent.Parent.Name or obj.Parent.Name
+					if isCampfireCompatible(n) and (obj.Parent.Position - campPos).Magnitude <= CONFIG.CAMPFIRE_RADIUS then
+						pcall(fireproximityprompt, obj)
+					end
+				end
+			end
+		end
+	end
+
+	-- Auto Scrapper (strictly blocks Coal/Fuel)
+	if CONFIG.AUTO_SCRAPPER or CONFIG.AUTO_COLLECT_SCRAP or CONFIG.AUTO_DEPOSIT_SCRAP then
+		local scrapper = findWorldModel({ "Scrapper", "Grinder", "Recycler" })
+		local scrapPos = if scrapper and scrapper:IsA("Model")
+			then scrapper:GetPivot().Position
+			elseif scrapper and scrapper:IsA("BasePart") then scrapper.Position
+			else nil
+		if scrapPos and (scrapPos - root.Position).Magnitude <= CONFIG.SCRAPPER_RADIUS then
+			for _, obj in ipairs(Workspace:GetDescendants()) do
+				if obj:IsA("ProximityPrompt") and obj.Parent and obj.Parent:IsA("BasePart") then
+					local n = obj.Parent.Parent and obj.Parent.Parent.Name or obj.Parent.Name
+					if isScrapperCompatible(n) and (obj.Parent.Position - scrapPos).Magnitude <= CONFIG.SCRAPPER_RADIUS then
+						pcall(fireproximityprompt, obj)
+					end
+				end
+			end
+		end
+	end
+
+	-- Auto Rescue (ProximityPrompt on nearby lost child)
+	if CONFIG.AUTO_RESCUE then
+		for _, child in ipairs(findChildrenModels()) do
+			local prompt = child:FindFirstChildWhichIsA("ProximityPrompt", true)
+			if prompt then
+				pcall(fireproximityprompt, prompt)
+			end
+		end
+	end
+end))
+
+-- Respawn persistence
+trackConn(LocalPlayer.CharacterAdded:Connect(function(char: Model)
+	task.wait(0.35)
+	local hum = char:WaitForChild("Humanoid", 5) :: Humanoid?
+	if hum and CONFIG.ENABLED then
+		hum.WalkSpeed = CONFIG.WALK_SPEED
+		hum.UseJumpPower = true
+		hum.JumpPower = CONFIG.JUMP_POWER
+		if CONFIG.FLY_ENABLED then
+			setFly(true)
+		end
+		if CONFIG.GOD_MODE then
+			setGodMode(true)
+		end
+		updateAuraVisual()
+	end
+end))
+
+-- ⑦ INPUT handler
+trackConn(UserInputService.JumpRequest:Connect(function()
+	if CONFIG.ENABLED and CONFIG.INFINITE_JUMP then
+		local _, hum = getCharacter()
+		if hum then
+			hum:ChangeState(Enum.HumanoidStateType.Jumping)
+		end
+	end
+end))
+
+-- ⑧ UI constructor (Black Gold Aura Liquid Glass)
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "VortexHubGui"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+local UIScale = Instance.new("UIScale")
+UIScale.Scale = CONFIG.UI_SCALE
+UIScale.Parent = ScreenGui
+
+-- Optional subtle Blur for Liquid Glass
+local GlassBlur = Instance.new("BlurEffect")
+GlassBlur.Name = "VortexGlassBlur"
+GlassBlur.Size = 0
+GlassBlur.Parent = Lighting
+
+-- Toast container
+local ToastHolder = Instance.new("Frame")
+ToastHolder.Size = UDim2.fromOffset(320, 44)
+ToastHolder.Position = UDim2.new(0.5, -160, 0, 14)
+ToastHolder.BackgroundColor3 = PALETTE.Obsidian
+ToastHolder.BackgroundTransparency = 0.2
+ToastHolder.Visible = false
+ToastHolder.Parent = ScreenGui
+
+local ToastCorner = Instance.new("UICorner")
+ToastCorner.CornerRadius = UDim.new(0, 10)
+ToastCorner.Parent = ToastHolder
+
+local ToastStroke = Instance.new("UIStroke")
+ToastStroke.Color = PALETTE.Gold
+ToastStroke.Thickness = 1.5
+ToastStroke.Parent = ToastHolder
+
+local ToastLabel = Instance.new("TextLabel")
+ToastLabel.Size = UDim2.new(1, -16, 1, 0)
+ToastLabel.Position = UDim2.fromOffset(8, 0)
+ToastLabel.BackgroundTransparency = 1
+ToastLabel.TextColor3 = PALETTE.White
+ToastLabel.Font = Enum.Font.GothamSemibold
+ToastLabel.TextSize = 12
+ToastLabel.TextTruncate = Enum.TextTruncate.AtEnd
+ToastLabel.Parent = ToastHolder
+
+ToastFn = function(msg: string, color: Color3?)
+	ToastStroke.Color = color or PALETTE.Gold
+	ToastLabel.Text = msg
+	ToastHolder.Visible = true
+	task.delay(2.4, function()
+		if ToastLabel.Text == msg then
+			ToastHolder.Visible = false
+		end
+	end)
+end
+
+-- Floating Button (draggable logo)
+local FloatBtn = Instance.new("ImageButton")
+FloatBtn.Name = "VortexFloatingButton"
+FloatBtn.Size = UDim2.fromOffset(62, 62)
+FloatBtn.Position = UDim2.new(0, 20, 0.5, -31)
+FloatBtn.BackgroundColor3 = PALETTE.Obsidian
+FloatBtn.Image = CONFIG.LOGO_ASSET
+FloatBtn.ScaleType = Enum.ScaleType.Crop
+FloatBtn.Parent = ScreenGui
+
+local FloatCorner = Instance.new("UICorner")
+FloatCorner.CornerRadius = UDim.new(1, 0)
+FloatCorner.Parent = FloatBtn
+
+local FloatStroke = Instance.new("UIStroke")
+FloatStroke.Color = PALETTE.GoldBright
+FloatStroke.Thickness = 2.2
+FloatStroke.Parent = FloatBtn
+
+-- Main Panel
+local MainPanel = Instance.new("Frame")
+MainPanel.Name = "VortexMainPanel"
+MainPanel.Size = UDim2.fromScale(0.76, 0.78)
+MainPanel.Position = UDim2.fromScale(0.5, 0.5)
+MainPanel.AnchorPoint = Vector2.new(0.5, 0.5)
+MainPanel.BackgroundColor3 = PALETTE.Glass
+MainPanel.BackgroundTransparency = 0.18
+MainPanel.Visible = false
+MainPanel.ClipsDescendants = true
+MainPanel.Parent = ScreenGui
+
+local SizeConstraint = Instance.new("UISizeConstraint")
+SizeConstraint.MinSize = Vector2.new(340, 260)
+SizeConstraint.MaxSize = Vector2.new(860, 560)
+SizeConstraint.Parent = MainPanel
+
+local PanelCorner = Instance.new("UICorner")
+PanelCorner.CornerRadius = UDim.new(0, 16)
+PanelCorner.Parent = MainPanel
+
+local PanelStroke = Instance.new("UIStroke")
+PanelStroke.Color = PALETTE.Gold
+PanelStroke.Thickness = 2
+PanelStroke.Parent = MainPanel
+
+local BgImage = Instance.new("ImageLabel")
+BgImage.Size = UDim2.fromScale(1, 1)
+BgImage.BackgroundTransparency = 1
+BgImage.Image = CONFIG.BG_ASSET
+BgImage.ImageTransparency = 0.78
+BgImage.ScaleType = Enum.ScaleType.Crop
+BgImage.ZIndex = 0
+BgImage.Parent = MainPanel
+
+local PanelScale = Instance.new("UIScale")
+PanelScale.Scale = 0.92
+PanelScale.Parent = MainPanel
+
+-- Header
+local Header = Instance.new("Frame")
+Header.Size = UDim2.new(1, 0, 0, 50)
+Header.BackgroundColor3 = PALETTE.Obsidian
+Header.BackgroundTransparency = 0.35
+Header.ZIndex = 2
+Header.Parent = MainPanel
+
+local TitleLbl = Instance.new("TextLabel")
+TitleLbl.Size = UDim2.new(1, -120, 1, 0)
+TitleLbl.Position = UDim2.fromOffset(16, 0)
+TitleLbl.BackgroundTransparency = 1
+TitleLbl.TextXAlignment = Enum.TextXAlignment.Left
+TitleLbl.TextColor3 = PALETTE.GoldBright
+TitleLbl.Font = Enum.Font.GothamBold
+TitleLbl.TextSize = 15
+TitleLbl.Text = CONFIG.HUB_NAME .. "  ·  " .. CONFIG.EDITION
+TitleLbl.ZIndex = 3
+TitleLbl.Parent = Header
+
+local CloseBtn = Instance.new("TextButton")
+CloseBtn.Size = UDim2.fromOffset(36, 36)
+CloseBtn.Position = UDim2.new(1, -46, 0.5, -18)
+CloseBtn.BackgroundColor3 = PALETTE.GlassCard
+CloseBtn.TextColor3 = PALETTE.White
+CloseBtn.Font = Enum.Font.GothamBold
+CloseBtn.TextSize = 14
+CloseBtn.Text = "X"
+CloseBtn.ZIndex = 3
+CloseBtn.Parent = Header
+
+local CloseCorner = Instance.new("UICorner")
+CloseCorner.CornerRadius = UDim.new(0, 8)
+CloseCorner.Parent = CloseBtn
+
+-- Body (Sidebar + Content)
+local Sidebar = Instance.new("ScrollingFrame")
+Sidebar.Size = UDim2.new(0, 185, 1, -56)
+Sidebar.Position = UDim2.fromOffset(8, 54)
+Sidebar.BackgroundColor3 = PALETTE.Obsidian
+Sidebar.BackgroundTransparency = 0.45
+Sidebar.ScrollBarThickness = 4
+Sidebar.AutomaticCanvasSize = Enum.AutomaticSize.Y
+Sidebar.CanvasSize = UDim2.fromScale(0, 0)
+Sidebar.ZIndex = 2
+Sidebar.Parent = MainPanel
+
+local SidebarLayout = Instance.new("UIListLayout")
+SidebarLayout.Padding = UDim.new(0, 4)
+SidebarLayout.Parent = Sidebar
+
+local Content = Instance.new("ScrollingFrame")
+Content.Size = UDim2.new(1, -206, 1, -56)
+Content.Position = UDim2.fromOffset(199, 54)
+Content.BackgroundColor3 = PALETTE.Obsidian
+Content.BackgroundTransparency = 0.55
+Content.ScrollBarThickness = 5
+Content.AutomaticCanvasSize = Enum.AutomaticSize.Y
+Content.CanvasSize = UDim2.fromScale(0, 0)
+Content.ZIndex = 2
+Content.Parent = MainPanel
+
+local ContentLayout = Instance.new("UIListLayout")
+ContentLayout.Padding = UDim.new(0, 8)
+ContentLayout.Parent = Content
+
+local ContentPad = Instance.new("UIPadding")
+ContentPad.PaddingTop = UDim.new(0, 8)
+ContentPad.PaddingLeft = UDim.new(0, 8)
+ContentPad.PaddingRight = UDim.new(0, 8)
+ContentPad.PaddingBottom = UDim.new(0, 12)
+ContentPad.Parent = Content
+
+-- Smooth Open/Close (never locks out)
+local isOpen = false
+local isTweening = false
+
+local function setPanelOpen(open: boolean)
+	if isTweening then
+		return
+	end
+	isOpen = open
+	local dur = if CONFIG.ANIMATIONS then (open and CONFIG.OPEN_TIME or CONFIG.CLOSE_TIME) else 0.01
+	if open then
+		MainPanel.Visible = true
+		MainPanel.BackgroundTransparency = 1
+		PanelScale.Scale = 0.92
+		isTweening = true
+		local t1 = TweenService:Create(MainPanel, TweenInfo.new(dur, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+			BackgroundTransparency = 0.18,
+		})
+		local t2 = TweenService:Create(PanelScale, TweenInfo.new(dur, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+			Scale = 1,
+		})
+		local t3 = TweenService:Create(GlassBlur, TweenInfo.new(dur), {
+			Size = CONFIG.PERFORMANCE_MODE and 0 or 10,
+		})
+		t1:Play()
+		t2:Play()
+		t3:Play()
+		t2.Completed:Once(function()
+			isTweening = false
+		end)
+	else
+		isTweening = true
+		local t1 = TweenService:Create(MainPanel, TweenInfo.new(dur, Enum.EasingStyle.Quint, Enum.EasingDirection.In), {
+			BackgroundTransparency = 1,
+		})
+		local t2 = TweenService:Create(PanelScale, TweenInfo.new(dur, Enum.EasingStyle.Quint, Enum.EasingDirection.In), {
+			Scale = 0.92,
+		})
+		local t3 = TweenService:Create(GlassBlur, TweenInfo.new(dur), { Size = 0 })
+		t1:Play()
+		t2:Play()
+		t3:Play()
+		t2.Completed:Once(function()
+			MainPanel.Visible = false
+			isTweening = false
+		end)
+	end
+end
+
+-- Draggable Floating Button (click vs drag)
+local dragging = false
+local dragStart = Vector2.zero
+local startPos = UDim2.new()
+local movedDist = 0
+
+FloatBtn.InputBegan:Connect(function(input: InputObject)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = true
+		movedDist = 0
+		dragStart = input.Position
+		startPos = FloatBtn.Position
+	end
+end)
+
+trackConn(UserInputService.InputChanged:Connect(function(input: InputObject)
+	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		local delta = input.Position - dragStart
+		movedDist = delta.Magnitude
+		FloatBtn.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+	end
+end))
+
+FloatBtn.InputEnded:Connect(function(input: InputObject)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = false
+		if movedDist < 8 then
+			setPanelOpen(not isOpen)
+		end
+	end
+end)
+
+CloseBtn.MouseButton1Click:Connect(function()
+	setPanelOpen(false)
+end)
+
+trackConn(UserInputService.InputBegan:Connect(function(input: InputObject, gp: boolean)
+	if gp then
+		return
+	end
+	if input.KeyCode == Enum.KeyCode.RightShift then
+		setPanelOpen(not isOpen)
+	elseif input.KeyCode == Enum.KeyCode.F then
+		setFly(not CONFIG.FLY_ENABLED)
+	elseif input.KeyCode == Enum.KeyCode.N then
+		setNoclip(not CONFIG.NOCLIP_ENABLED)
+	elseif input.KeyCode == Enum.KeyCode.K then
+		setKillAura(not CONFIG.KILL_AURA)
+	end
+end))
+
+-- UI Helpers
+local Pages: { string: { Frame } } = {}
+local currentCategory = "1. HOME"
+
+local function clearContent()
+	for _, child in ipairs(Content:GetChildren()) do
+		if child:IsA("GuiObject") then
+			child.Parent = nil
+		end
+	end
+end
+
+local function makeRow(label: string, height: number?): Frame
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, 0, 0, height or 40)
+	row.BackgroundColor3 = PALETTE.GlassCard
+	row.BackgroundTransparency = 0.25
+	row.ZIndex = 3
+
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, 8)
+	c.Parent = row
+
+	local s = Instance.new("UIStroke")
+	s.Color = PALETTE.GoldDim
+	s.Thickness = 1
+	s.Parent = row
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(0.56, -10, 1, 0)
+	lbl.Position = UDim2.fromOffset(10, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.TextColor3 = PALETTE.White
+	lbl.Font = Enum.Font.GothamMedium
+	lbl.TextSize = 12
+	lbl.Text = label
+	lbl.ZIndex = 4
+	lbl.Parent = row
+	return row
+end
+
+local function addToggle(cat: string, label: string, getter: () -> boolean, setter: (boolean) -> ())
+	Pages[cat] = Pages[cat] or {}
+	local row = makeRow(label)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.fromOffset(78, 28)
+	btn.Position = UDim2.new(1, -88, 0.5, -14)
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 11
+	btn.ZIndex = 4
+	btn.Parent = row
+
+	local bc = Instance.new("UICorner")
+	bc.CornerRadius = UDim.new(0, 6)
+	bc.Parent = btn
+
+	local function refresh()
+		local v = getter()
+		btn.Text = v and "ON" or "OFF"
+		btn.BackgroundColor3 = v and PALETTE.Gold or PALETTE.Obsidian
+		btn.TextColor3 = v and PALETTE.Obsidian or PALETTE.Muted
+	end
+	refresh()
+
+	btn.MouseButton1Click:Connect(function()
+		setter(not getter())
+		refresh()
+	end)
+	table.insert(Pages[cat], row)
+end
+
+local function addNumber(cat: string, label: string, initial: number, applyFn: (number) -> ())
+	Pages[cat] = Pages[cat] or {}
+	local row = makeRow(label)
+	local box = Instance.new("TextBox")
+	box.Size = UDim2.fromOffset(74, 28)
+	box.Position = UDim2.new(1, -166, 0.5, -14)
+	box.BackgroundColor3 = PALETTE.Obsidian
+	box.TextColor3 = PALETTE.White
+	box.Font = Enum.Font.Gotham
+	box.TextSize = 12
+	box.Text = tostring(initial)
+	box.ZIndex = 4
+	box.Parent = row
+
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.fromOffset(78, 28)
+	btn.Position = UDim2.new(1, -88, 0.5, -14)
+	btn.BackgroundColor3 = PALETTE.Gold
+	btn.TextColor3 = PALETTE.Obsidian
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 11
+	btn.Text = "SET"
+	btn.ZIndex = 4
+	btn.Parent = row
+
+	btn.MouseButton1Click:Connect(function()
+		local n = tonumber(box.Text)
+		if n then
+			applyFn(n)
+		else
+			notify("Invalid number", PALETTE.Danger)
+		end
+	end)
+	table.insert(Pages[cat], row)
+end
+
+local function addAction(cat: string, label: string, btnText: string, fn: () -> ())
+	Pages[cat] = Pages[cat] or {}
+	local row = makeRow(label)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.fromOffset(104, 28)
+	btn.Position = UDim2.new(1, -114, 0.5, -14)
+	btn.BackgroundColor3 = PALETTE.Gold
+	btn.TextColor3 = PALETTE.Obsidian
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 11
+	btn.Text = btnText
+	btn.ZIndex = 4
+	btn.Parent = row
+
+	local bc = Instance.new("UICorner")
+	bc.CornerRadius = UDim.new(0, 6)
+	bc.Parent = btn
+
+	btn.MouseButton1Click:Connect(fn)
+	table.insert(Pages[cat], row)
+end
+
+local function addInfoRow(cat: string, label: string, updateFn: (TextLabel) -> ())
+	Pages[cat] = Pages[cat] or {}
+	local row = makeRow(label)
+	local valLbl = Instance.new("TextLabel")
+	valLbl.Size = UDim2.new(0.42, -10, 1, 0)
+	valLbl.Position = UDim2.new(0.58, 0, 0, 0)
+	valLbl.BackgroundTransparency = 1
+	valLbl.TextXAlignment = Enum.TextXAlignment.Right
+	valLbl.TextColor3 = PALETTE.GoldBright
+	valLbl.Font = Enum.Font.GothamBold
+	valLbl.TextSize = 11
+	valLbl.ZIndex = 4
+	valLbl.Parent = row
+
+	updateFn(valLbl)
+	task.spawn(function()
+		while ScreenGui.Parent do
+			if currentCategory == cat and MainPanel.Visible then
+				pcall(updateFn, valLbl)
+			end
+			task.wait(0.6)
+		end
+	end)
+	table.insert(Pages[cat], row)
+end
+
+local function addInputAction(cat: string, label: string, placeholder: string, btnText: string, fn: (string) -> ())
+	Pages[cat] = Pages[cat] or {}
+	local row = makeRow(label)
+	local box = Instance.new("TextBox")
+	box.Size = UDim2.fromOffset(118, 28)
+	box.Position = UDim2.new(1, -210, 0.5, -14)
+	box.BackgroundColor3 = PALETTE.Obsidian
+	box.TextColor3 = PALETTE.White
+	box.PlaceholderText = placeholder
+	box.Font = Enum.Font.Gotham
+	box.TextSize = 11
+	box.ZIndex = 4
+	box.Parent = row
+
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.fromOffset(82, 28)
+	btn.Position = UDim2.new(1, -88, 0.5, -14)
+	btn.BackgroundColor3 = PALETTE.Gold
+	btn.TextColor3 = PALETTE.Obsidian
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 11
+	btn.Text = btnText
+	btn.ZIndex = 4
+	btn.Parent = row
+
+	btn.MouseButton1Click:Connect(function()
+		fn(box.Text)
+	end)
+	table.insert(Pages[cat], row)
+end
+
+-- Build all 13 categories & every submenu
+-- 1. HOME
+addInfoRow("1. HOME", "Player Information", function(l)
+	l.Text = LocalPlayer.Name .. " (" .. tostring(LocalPlayer.UserId) .. ")"
+end)
+addInfoRow("1. HOME", "Day Counter", function(l)
+	l.Text = getDayCounterText()
+end)
+addInfoRow("1. HOME", "Player Health", function(l)
+	local _, hum = getCharacter()
+	l.Text = hum and string.format("%.0f / %.0f", hum.Health, hum.MaxHealth) or "N/A"
+end)
+addInfoRow("1. HOME", "FPS & Ping", function(l)
+	local fps = math.floor(1 / math.max(RunService.RenderStepped:Wait(), 0.001))
+	local ping = 0
+	pcall(function()
+		ping = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue())
+	end)
+	l.Text = string.format("%d FPS | %d ms", fps, ping)
+end)
+addInfoRow("1. HOME", "Game Status", function(l)
+	l.Text = getGameStatusText()
+end)
+
+-- 2. MAIN
+addNumber("2. MAIN", "WalkSpeed", CONFIG.WALK_SPEED, setWalkSpeed)
+addNumber("2. MAIN", "Jump Power", CONFIG.JUMP_POWER, setJumpPower)
+addToggle("2. MAIN", "Infinite Jump", function()
+	return CONFIG.INFINITE_JUMP
+end, setInfiniteJump)
+addToggle("2. MAIN", "Fly", function()
+	return CONFIG.FLY_ENABLED
+end, setFly)
+addToggle("2. MAIN", "Noclip", function()
+	return CONFIG.NOCLIP_ENABLED
+end, setNoclip)
+addToggle("2. MAIN", "No Fall Damage", function()
+	return CONFIG.NO_FALL_DAMAGE
+end, setNoFallDamage)
+
+-- 3. GOD MODE (single toggle)
+addToggle("3. GOD MODE", "God Mode ON / OFF", function()
+	return CONFIG.GOD_MODE
+end, setGodMode)
+
+-- 4. COMBAT
+addToggle("4. COMBAT", "Enemy ESP", function()
+	return CONFIG.ENEMY_ESP
+end, setEnemyESP)
+addToggle("4. COMBAT", "Enemy Distance", function()
+	return CONFIG.ENEMY_DISTANCE
+end, setEnemyDistance)
+addToggle("4. COMBAT", "Enemy Health", function()
+	return CONFIG.ENEMY_HEALTH
+end, setEnemyHealth)
+addToggle("4. COMBAT", "Combat Assist", function()
+	return CONFIG.COMBAT_ASSIST
+end, setCombatAssist)
+addNumber("4. COMBAT", "Attack Range", CONFIG.ATTACK_RANGE, setAttackRange)
+
+-- 5. KILL AURA
+addToggle("5. KILL AURA", "Kill Aura ON / OFF", function()
+	return CONFIG.KILL_AURA
+end, setKillAura)
+addNumber("5. KILL AURA", "Aura Radius", CONFIG.AURA_RADIUS, setAuraRadius)
+addAction("5. KILL AURA", "Target Selection", CONFIG.TARGET_SELECTION, function()
+	setTargetSelection(CONFIG.TARGET_SELECTION == "Nearest" and "LowestHP" or "Nearest")
+end)
+addToggle("5. KILL AURA", "Show Aura Range", function()
+	return CONFIG.SHOW_AURA_RANGE
+end, setShowAuraRange)
+
+-- 6. TELEPORT
+addAction("6. TELEPORT", "Teleport to Camp", "GO", teleportToCamp)
+addAction("6. TELEPORT", "Teleport to Locations", "GO", teleportToLocations)
+addAction("6. TELEPORT", "Teleport to Items", "GO", teleportToItems)
+addAction("6. TELEPORT", "Save Position", "SAVE", savePosition)
+addAction("6. TELEPORT", "Return to Saved Position", "RETURN", returnToSavedPosition)
+
+-- 7. BRING ITEMS
+addAction("7. BRING ITEMS", "Bring Wood", "BRING", function()
+	bringMatchingItems("wood", CONFIG.FARM_RADIUS)
+end)
+addAction("7. BRING ITEMS", "Bring Food", "BRING", function()
+	bringMatchingItems("food", CONFIG.FARM_RADIUS)
+end)
+addAction("7. BRING ITEMS", "Bring Scrap", "BRING", function()
+	bringMatchingItems("scrap", CONFIG.FARM_RADIUS, isScrapperCompatible)
+end)
+addAction("7. BRING ITEMS", "Bring Fuel", "BRING", function()
+	bringMatchingItems("fuel", CONFIG.FARM_RADIUS)
+end)
+addInputAction("7. BRING ITEMS", "Bring Selected Item", "Item name", "BRING", function(txt)
+	CONFIG.SELECTED_ITEM = txt
+	bringMatchingItems(txt, CONFIG.FARM_RADIUS)
+end)
+addToggle("7. BRING ITEMS", "Item ESP", function()
+	return CONFIG.ITEM_ESP
+end, setItemESP)
+
+-- 8. AUTO FARM
+addToggle("8. AUTO FARM", "Auto Collect Items", function()
+	return CONFIG.AUTO_COLLECT
+end, setAutoCollect)
+addToggle("8. AUTO FARM", "Auto Wood", function()
+	return CONFIG.AUTO_WOOD
+end, setAutoWood)
+addToggle("8. AUTO FARM", "Auto Food", function()
+	return CONFIG.AUTO_FOOD
+end, setAutoFood)
+addToggle("8. AUTO FARM", "Auto Scrap", function()
+	return CONFIG.AUTO_SCRAP
+end, setAutoScrap)
+addToggle("8. AUTO FARM", "Auto Fuel", function()
+	return CONFIG.AUTO_FUEL
+end, setAutoFuel)
+addNumber("8. AUTO FARM", "Farming Radius", CONFIG.FARM_RADIUS, setFarmRadius)
+
+-- 9. AUTO CAMPFIRE (separate)
+addToggle("9. AUTO CAMPFIRE", "Auto Campfire ON / OFF", function()
+	return CONFIG.AUTO_CAMPFIRE
+end, setAutoCampfire)
+addAction("9. AUTO CAMPFIRE", "Select Compatible Items", "WOOD/COAL/FUEL", function()
+	notify("Campfire compatible: Wood, Coal, Fuel, Log")
+end)
+addToggle("9. AUTO CAMPFIRE", "Auto Collect Fuel", function()
+	return CONFIG.AUTO_COLLECT_FUEL
+end, setAutoCollectFuel)
+addToggle("9. AUTO CAMPFIRE", "Auto Deposit Fuel", function()
+	return CONFIG.AUTO_DEPOSIT_FUEL
+end, setAutoDepositFuel)
+addNumber("9. AUTO CAMPFIRE", "Campfire Radius", CONFIG.CAMPFIRE_RADIUS, setCampfireRadius)
+
+-- 10. AUTO SCRAPPER (separate; blocks Coal/Fuel)
+addToggle("10. AUTO SCRAPPER", "Auto Scrapper ON / OFF", function()
+	return CONFIG.AUTO_SCRAPPER
+end, setAutoScrapper)
+addAction("10. AUTO SCRAPPER", "Select Compatible Items", "SCRAP/METAL", function()
+	notify("Scrapper compatible: Scrap, Metal, Bolt, Gear (no Coal/Fuel)")
+end)
+addToggle("10. AUTO SCRAPPER", "Auto Collect Items", function()
+	return CONFIG.AUTO_COLLECT_SCRAP
+end, setAutoCollectScrap)
+addToggle("10. AUTO SCRAPPER", "Auto Deposit Items", function()
+	return CONFIG.AUTO_DEPOSIT_SCRAP
+end, setAutoDepositScrap)
+addNumber("10. AUTO SCRAPPER", "Scrapper Radius", CONFIG.SCRAPPER_RADIUS, setScrapperRadius)
+
+-- 11. RESCUE CHILDREN
+addToggle("11. RESCUE CHILDREN", "Lost Children ESP", function()
+	return CONFIG.CHILD_ESP
+end, setChildESP)
+addToggle("11. RESCUE CHILDREN", "Child Location", function()
+	return CONFIG.CHILD_LOCATION
+end, function(s)
+	CONFIG.CHILD_LOCATION = s
+end)
+addToggle("11. RESCUE CHILDREN", "Distance Indicator", function()
+	return CONFIG.CHILD_DISTANCE
+end, function(s)
+	CONFIG.CHILD_DISTANCE = s
+end)
+addAction("11. RESCUE CHILDREN", "Navigation to Children", "GO", navigateToChild)
+addInfoRow("11. RESCUE CHILDREN", "Rescue Status", function(l)
+	l.Text = tostring(#findChildrenModels()) .. " detected"
+end)
+addToggle("11. RESCUE CHILDREN", "Auto Rescue", function()
+	return CONFIG.AUTO_RESCUE
+end, setAutoRescue)
+
+-- 12. ULTIMATE AVATAR
+addInputAction("12. ULTIMATE AVATAR", "Search Username", "Username", "SEARCH", searchUsername)
+addInputAction("12. ULTIMATE AVATAR", "Search User ID", "UserId", "LOAD", function(txt)
+	local n = tonumber(txt)
+	if n then
+		searchUserId(n)
+	else
+		notify("Invalid User ID", PALETTE.Danger)
+	end
+end)
+
+Pages["12. ULTIMATE AVATAR"] = Pages["12. ULTIMATE AVATAR"] or {}
+local previewRow = makeRow("Avatar Preview", 140)
+local vp = Instance.new("ViewportFrame")
+vp.Size = UDim2.fromOffset(124, 124)
+vp.Position = UDim2.new(1, -134, 0.5, -62)
+vp.BackgroundColor3 = PALETTE.Obsidian
+vp.ZIndex = 4
+vp.Parent = previewRow
+AvatarPreviewViewport = vp
+table.insert(Pages["12. ULTIMATE AVATAR"], previewRow)
+
+addAction("12. ULTIMATE AVATAR", "Copy Avatar", "COPY ID", function()
+	if setclipboard then
+		pcall(setclipboard, tostring(CONFIG.PREVIEW_USER_ID))
+		notify("Copied User ID: " .. tostring(CONFIG.PREVIEW_USER_ID))
+	else
+		notify("Clipboard unavailable in this environment", PALETTE.Danger)
+	end
+end)
+addAction("12. ULTIMATE AVATAR", "Apply Avatar (Local Visual)", "APPLY", applyAvatarLocal)
+addAction("12. ULTIMATE AVATAR", "Reset Avatar", "RESET", resetAvatarLocal)
+addAction("12. ULTIMATE AVATAR", "R6 / R15", CONFIG.AVATAR_RIG, function()
+	CONFIG.AVATAR_RIG = CONFIG.AVATAR_RIG == "R15" and "R6" or "R15"
+	rebuildAvatarPreview(CONFIG.PREVIEW_USER_ID)
+	notify("Preview Rig: " .. CONFIG.AVATAR_RIG)
+end)
+
+-- 13. SETTINGS
+addNumber("13. SETTINGS", "UI Scale", CONFIG.UI_SCALE, function(v)
+	CONFIG.UI_SCALE = math.clamp(v, 0.65, 1.35)
+	UIScale.Scale = CONFIG.UI_SCALE
+	notify("UI Scale: " .. tostring(CONFIG.UI_SCALE))
+end)
+addToggle("13. SETTINGS", "Golden Aura Effects", function()
+	return CONFIG.GOLDEN_AURA
+end, function(s)
+	CONFIG.GOLDEN_AURA = s
+	PanelStroke.Thickness = s and 2 or 0
+	FloatStroke.Thickness = s and 2.2 or 0
+end)
+addToggle("13. SETTINGS", "Animation ON / OFF", function()
+	return CONFIG.ANIMATIONS
+end, function(s)
+	CONFIG.ANIMATIONS = s
+end)
+addToggle("13. SETTINGS", "Performance Mode", function()
+	return CONFIG.PERFORMANCE_MODE
+end, function(s)
+	CONFIG.PERFORMANCE_MODE = s
+	GlassBlur.Size = (s or not isOpen) and 0 or 10
+end)
+addToggle("13. SETTINGS", "Hide Floating Button", function()
+	return CONFIG.HIDE_FLOATING
+end, function(s)
+	CONFIG.HIDE_FLOATING = s
+	FloatBtn.Visible = not s
+end)
+addAction("13. SETTINGS", "Reset Settings", "RESET", function()
+	CONFIG.UI_SCALE = 1.0
+	UIScale.Scale = 1.0
+	CONFIG.GOLDEN_AURA = true
+	CONFIG.ANIMATIONS = true
+	CONFIG.PERFORMANCE_MODE = false
+	CONFIG.HIDE_FLOATING = false
+	FloatBtn.Visible = true
+	notify("Settings reset")
+end)
+addAction("13. SETTINGS", "Close Panel", "CLOSE", function()
+	setPanelOpen(false)
+end)
+
+-- Sidebar buttons
+local CATEGORIES = {
+	"1. HOME",
+	"2. MAIN",
+	"3. GOD MODE",
+	"4. COMBAT",
+	"5. KILL AURA",
+	"6. TELEPORT",
+	"7. BRING ITEMS",
+	"8. AUTO FARM",
+	"9. AUTO CAMPFIRE",
+	"10. AUTO SCRAPPER",
+	"11. RESCUE CHILDREN",
+	"12. ULTIMATE AVATAR",
+	"13. SETTINGS",
+}
+
+local function selectCategory(cat: string)
+	currentCategory = cat
+	clearContent()
+	for _, row in ipairs(Pages[cat] or {}) do
+		row.Parent = Content
+	end
+	if cat == "12. ULTIMATE AVATAR" and AvatarPreviewModel == nil then
+		task.spawn(rebuildAvatarPreview, CONFIG.PREVIEW_USER_ID)
+	end
+end
+
+for _, cat in ipairs(CATEGORIES) do
+	local navBtn = Instance.new("TextButton")
+	navBtn.Size = UDim2.new(1, -8, 0, 34)
+	navBtn.Position = UDim2.fromOffset(4, 0)
+	navBtn.BackgroundColor3 = PALETTE.GlassCard
+	navBtn.BackgroundTransparency = 0.25
+	navBtn.TextColor3 = PALETTE.White
+	navBtn.Font = Enum.Font.GothamSemibold
+	navBtn.TextSize = 11
+	navBtn.TextXAlignment = Enum.TextXAlignment.Left
+	navBtn.Text = "  " .. cat
+	navBtn.ZIndex = 3
+	navBtn.Parent = Sidebar
+
+	local nc = Instance.new("UICorner")
+	nc.CornerRadius = UDim.new(0, 7)
+	nc.Parent = navBtn
+
+	navBtn.MouseButton1Click:Connect(function()
+		selectCategory(cat)
+	end)
+end
+
+selectCategory("1. HOME")
+
+-- Cleanup helper (call on unload if executor supports it)
+local function destroyHub()
+	CONFIG.ENABLED = false
+	setFly(false)
+	setNoclip(false)
+	clearHighlights()
+	if AuraPart then
+		pcall(function()
+			AuraPart:Destroy()
+		end)
+	end
+	pcall(function()
+		GlassBlur:Destroy()
+	end)
+	for _, c in ipairs(Connections) do
+		pcall(function()
+			c:Disconnect()
+		end)
+	end
+	table.clear(Connections)
+	pcall(function()
+		ScreenGui:Destroy()
+	end)
+end
+
+_G.VortexHubDestroy = destroyHub
+notify("VORTEX HUB loaded (RightShift to toggle)")
